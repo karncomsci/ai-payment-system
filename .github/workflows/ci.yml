@@ -69,9 +69,12 @@ jobs:
             docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/seeds/mock.sql
           done
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 -f - < backend/tests/catalog_schema.sql
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/migrations/0003_checkout.sql
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 -f - < backend/tests/checkout_schema.sql
           docker compose --profile test exec -T test-db createdb -U commerce_test commerce_restore_test
           docker compose --profile test exec -T test-db pg_dump -U commerce_test -Fc commerce_test | docker compose --profile test exec -T test-db pg_restore -U commerce_test --exit-on-error --single-transaction -d commerce_restore_test
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_restore_test -v ON_ERROR_STOP=1 -f - < backend/tests/catalog_schema.sql
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_restore_test -v ON_ERROR_STOP=1 -f - < backend/tests/checkout_schema.sql
       - name: Check mock stack readiness and same-origin API
         run: |
           docker compose up --build --wait --wait-timeout 120
