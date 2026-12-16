@@ -1,12 +1,16 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = "http://127.0.0.1:3100";
+// The mock stack is started with `docker compose up --wait` (Caddy serves HTTPS
+// on https://localhost:3443 and proxies the Next.js app and Rust API).
+const baseURL = process.env.E2E_BASE_URL ?? "https://localhost:3443";
 
 export default defineConfig({
   testDir: "../../tests/e2e",
   tsconfig: "./tsconfig.json",
   outputDir: "../../test-results/web",
-  use: { baseURL },
+  // Cases reset the single local mock stack between tests, so run them in order.
+  workers: 1,
+  use: { baseURL, ignoreHTTPSErrors: true },
   projects: [
     {
       name: "desktop",
@@ -17,10 +21,4 @@ export default defineConfig({
       use: { ...devices["Pixel 7"], channel: process.env.PLAYWRIGHT_CHANNEL },
     },
   ],
-  webServer: {
-    command: "node node_modules/next/dist/bin/next dev --hostname 127.0.0.1 --port 3100",
-    url: baseURL,
-    reuseExistingServer: false,
-    timeout: 120_000,
-  },
 });

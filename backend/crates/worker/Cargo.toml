@@ -6,4 +6,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ai-orchestrator = { path = "../ai-orchestrator" }
+application     = { path = "../application" }
+chrono          = { version = "0.4", features = ["serde"] }
+domain          = { path = "../domain" }
 infrastructure.workspace = true
+serde           = { version = "1.0", features = ["derive"] }
+serde_json      = "1.0"
+sqlx            = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json"] }
+thiserror       = "1.0"
+tokio           = { workspace = true }
+uuid            = { version = "1.0", features = ["serde", "v4"] }
+
+[dev-dependencies]
+infrastructure = { workspace = true, features = ["mock-test-harness"] }
+tokio          = { workspace = true, features = ["full", "test-util"] }

@@ -1,10 +1,15 @@
 import { expect, test } from "@playwright/test";
 
-test("opens the Thai LOOM storefront", async ({ page }) => {
+test("opens the Saidee Store storefront", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveTitle(/LOOM/);
+  await expect(page).toHaveTitle("Saidee Store");
+  await expect(page.getByRole("link", { name: "Saidee Store" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "th");
   await expect(
     page.getByRole("heading", { level: 1, name: "เลือกซื้อเสื้อผ้า" }),
   ).toBeVisible();
+  await expect(page.locator('header nav a[href="#assistant"]')).toHaveCount(0);
+  await expect(page.getByTestId("line-oa-panel")).toBeVisible();
+  await expect(page.getByTestId("line-oa-qr")).toBeVisible();
+  await expect(page.getByTestId("line-oa-link")).toBeVisible();
 });

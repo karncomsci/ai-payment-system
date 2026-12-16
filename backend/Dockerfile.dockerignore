@@ -1,0 +1,13 @@
+**
+!backend/
+!backend/Cargo.toml
+!backend/Cargo.lock
+!backend/rust-toolchain.toml
+!backend/crates/
+!backend/crates/**
+!backend/migrations/
+!backend/migrations/**
+!backend/seeds/
+!backend/seeds/**
+!prompts/
+!prompts/**

@@ -1,0 +1,108 @@
+{
+  "search_products": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool",
+      "query"
+    ],
+    "properties": {
+      "tool": {
+        "const": "search_products"
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120
+      }
+    }
+  },
+  "get_cart": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool"
+    ],
+    "properties": {
+      "tool": {
+        "const": "get_cart"
+      }
+    }
+  },
+  "update_cart": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool",
+      "variant_id",
+      "quantity",
+      "expected_version"
+    ],
+    "properties": {
+      "tool": {
+        "const": "update_cart"
+      },
+      "variant_id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "quantity": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "expected_version": {
+        "type": "integer",
+        "minimum": 1
+      }
+    }
+  },
+  "quote_checkout": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool"
+    ],
+    "properties": {
+      "tool": {
+        "const": "quote_checkout"
+      }
+    }
+  },
+  "show_confirmation": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool"
+    ],
+    "properties": {
+      "tool": {
+        "const": "show_confirmation"
+      }
+    }
+  },
+  "ask": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool"
+    ],
+    "properties": {
+      "tool": {
+        "const": "ask"
+      }
+    }
+  },
+  "handoff": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "tool"
+    ],
+    "properties": {
+      "tool": {
+        "const": "handoff"
+      }
+    }
+  }
+}

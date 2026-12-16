@@ -1,19 +1,81 @@
-mod health;
-
 use std::{env, error::Error};
-use tokio::net::TcpListener;
 
-use infrastructure::config::Config;
+use api::{ApiConfig, app, health};
+use infrastructure::config::{Config, LineMode};
+use sqlx::postgres::PgPoolOptions;
+use tokio::net::TcpListener;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    Config::from_env()?;
-    if env::args().nth(1).as_deref() == Some("--check-config") {
+    let guard = Config::from_env()?;
+    let mut args = env::args().skip(1);
+    let command = args.next();
+    if command.as_deref() == Some("--check-config") {
         return Ok(());
     }
 
+    let router = if let Ok(database_url) = env::var("DATABASE_URL") {
+        let pool = PgPoolOptions::new()
+            .max_connections(16)
+            .connect(&database_url)
+            .await?;
+        sqlx::migrate!("../../migrations").run(&pool).await?;
+        if command.as_deref() == Some("--provision-admin") {
+            let handle = args.next().ok_or("An admin handle is required")?;
+            let role = args.next().ok_or("An admin role is required")?;
+            if args.next().is_some() {
+                return Err("Expected --provision-admin HANDLE ROLE".into());
+            }
+            let credential = api::admin::provision(&pool, &handle, &role).await?;
+            println!("{credential}");
+            return Ok(());
+        }
+        if env::var("SEED_MOCK_CATALOG").as_deref() == Ok("true") {
+            let mut tx = pool.begin().await?;
+            sqlx::raw_sql(include_str!("../../../seeds/mock.sql"))
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+        }
+        let mut config = ApiConfig::mock_default();
+        if let Ok(origin) = env::var("WEB_ALLOWED_ORIGIN") {
+            config.allowed_origin = origin;
+        }
+        if let Ok(origin) = env::var("MOCK_CHECKOUT_ORIGIN") {
+            config.checkout_origin = origin;
+        }
+        if let Ok(secure) = env::var("SESSION_COOKIE_SECURE") {
+            config.secure_cookies = secure.eq_ignore_ascii_case("true");
+        }
+        config.mock_quota_exhausted =
+            env::var("MOCK_PRIMARY_QUOTA_EXHAUSTED").as_deref() == Ok("true");
+        if guard.line_mode() == LineMode::Real {
+            config.line.real_mode = true;
+            if let Ok(secret) = env::var("LINE_CHANNEL_SECRET") {
+                config.line.channel_secret = secret;
+            }
+            if let Ok(dest) = env::var("LINE_DESTINATION") {
+                config.line.destination = dest;
+            }
+            if let Ok(login_id) = env::var("LINE_LOGIN_CHANNEL_ID") {
+                config.line.login_channel_id = login_id;
+            }
+        }
+        if let Ok(liff_id) = env::var("LINE_LIFF_ID")
+            && !liff_id.trim().is_empty()
+        {
+            config.line.liff_id = Some(liff_id.trim().to_owned());
+        }
+        app(pool, config)
+    } else {
+        if command.as_deref() == Some("--provision-admin") {
+            return Err("DATABASE_URL is required to provision an admin".into());
+        }
+        health::routes()
+    };
+
     let address = env::var("API_BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = TcpListener::bind(address).await?;
-    axum::serve(listener, health::routes()).await?;
+    axum::serve(listener, router).await?;
     Ok(())
 }

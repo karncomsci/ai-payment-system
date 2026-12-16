@@ -1,0 +1,29 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "T012 สร้าง intent, attempt, event และ settlement รวม unique index แบบมีเงื่อนไข ใน `backend/migrations/0004_payment.sql` ตาม [data-model.md](data-model.md) `payment_intents.consent_id`, `payment_intents.order`, `payment_intents.generation`, `payment_intents.idempotency_key`, `payment_intents.method`, `payment_intents.mode`, `payment_intents.merchant_ref`, `payment_attempts.intent`, `payment_attempts.order`, `payment_attempts.provider`, `payment_attempts.mode`, `payment_attempts.provider_ref`, `payment_attempts.status`, `payment_attempts.verified_at`, `payment_attempts.artifact`, `payment_attempts.expiry`, `payment_events.provider`, `payment_events.mode`, `payment_events.event_key`, `settlements.order_id`, `settlements.provider`, `settlements.mode`, `settlements.provider_ref` · **ก่อน** T011 · **รองรับ** FR-006 FR-010 E13 · **ตรวจ** SQL test ปฏิเสธ active attempt ที่สอง event เดิม และ settlement ซ้ำต่อ order": [
+      {
+        "executionId": "8ed8bc36-9e74-460b-bcc8-46851b23c52f",
+        "chatSessionId": "sess_b47e6a8c-02a4-4935-9f47-343e7b55a56e",
+        "timestamp": 1797397565917
+      },
+      {
+        "executionId": "8ed8bc36-9e74-460b-bcc8-46851b23c52f",
+        "chatSessionId": "sess_b47e6a8c-02a4-4935-9f47-343e7b55a56e",
+        "timestamp": 1797397987407
+      }
+    ],
+    "T013 สร้าง inbox, outbox, session events และ audit ใช้ lease กับ SKIP LOCKED แล้ว commit ก่อนทำงานเครือข่าย ใน `backend/migrations/0005_events.sql`, `backend/crates/infrastructure/src/jobs.rs` ตาม [data-model.md](data-model.md) `line_inbox.destination`, `line_inbox.webhookEventId`, `line_inbox.payload`, `line_inbox.state`, `line_inbox.lease_until`, `line_inbox.attempts`, `line_inbox.next_run_at`, `outbox_jobs.kind`, `outbox_jobs.business_key`, `outbox_jobs.state`, `outbox_jobs.lease_until`, `outbox_jobs.attempts`, `outbox_jobs.next_run_at`, `session_events.session`, `session_events.kind`, `session_events.sequence`, `session_events.resource_ref`, `session_events.correlation_id`, `audit_logs.correlation_id` · **ก่อน** T012 · **รองรับ** FR-006 FR-008 E03 · **ตรวจ** ทดสอบสอง worker รับงานเดียวได้ทีละตัว กู้ lease หมดอายุได้ ไม่มี secret ใน log": [
+      {
+        "executionId": "b468ccd0-668a-418b-809a-79f168ae4d06",
+        "chatSessionId": "sess_b47e6a8c-02a4-4935-9f47-343e7b55a56e",
+        "timestamp": 1797398051199
+      },
+      {
+        "executionId": "b468ccd0-668a-418b-809a-79f168ae4d06",
+        "chatSessionId": "sess_b47e6a8c-02a4-4935-9f47-343e7b55a56e",
+        "timestamp": 1797398661831
+      }
+    ]
+  }
+}

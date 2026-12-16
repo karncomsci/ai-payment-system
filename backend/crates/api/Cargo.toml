@@ -6,6 +6,29 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ai-orchestrator = { path = "../ai-orchestrator" }
+application = { path = "../application" }
 axum.workspace = true
+base64 = "0.22"
+bytes = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+domain = { path = "../domain" }
+futures-util = "0.3"
+hmac = "0.12"
+http = "1.0"
 infrastructure.workspace = true
+rand = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "json"] }
 tokio.workspace = true
+url = "2.5"
+uuid = { version = "1.0", features = ["serde", "v4"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+infrastructure = { workspace = true, features = ["mock-test-harness"] }
+tokio = { workspace = true, features = ["full", "test-util"] }
+tower = { version = "0.5", features = ["util"] }
+worker = { path = "../worker" }
