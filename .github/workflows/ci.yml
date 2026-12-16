@@ -47,8 +47,10 @@ jobs:
           npm run lint -- --max-warnings=0
           npm run build
       - name: Scan for secrets
-        run: |
-          docker run --rm -v "$PWD:/repo:ro" +            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo +            ghcr.io/gitleaks/gitleaks:v8.30.0 git --redact=100 --no-banner /repo
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.30.0 git --redact=100 --no-banner /repo
       - name: Check Compose and database isolation
         run: |
           docker compose --profile test config --quiet
