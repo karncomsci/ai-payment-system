@@ -1,0 +1,94 @@
+x-mock-environment: &mock-environment
+  PAYMENT_MODE: ${PAYMENT_MODE:-mock}
+  PAYMENT_LIVE_ENABLED: "${PAYMENT_LIVE_ENABLED:-false}"
+  LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+  LINE_MODE: ${LINE_MODE:-fixtures}
+
+x-postgres-health: &postgres-health
+  test: ["CMD-SHELL", "psql -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB -tAc 'SELECT 1' | grep -qx 1"]
+  interval: 3s
+  timeout: 3s
+  retries: 20
+
+services:
+  db:
+    image: postgres:17.9-bookworm
+    environment:
+      POSTGRES_USER: commerce
+      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_DB: commerce
+      PGPASSWORD: local-dev-only
+    volumes:
+      - dev-db:/var/lib/postgresql/data
+    healthcheck: *postgres-health
+
+  api:
+    image: loom-backend:dev
+    build: ./backend
+    init: true
+    environment:
+      <<: *mock-environment
+      API_BIND_ADDR: 0.0.0.0:8080
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8080/api/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    image: loom-backend:dev
+    pull_policy: never
+    init: true
+    command: ["worker"]
+    environment:
+      <<: *mock-environment
+      WORKER_READY_FILE: /tmp/loom-worker-ready
+    tmpfs:
+      - /tmp
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/loom-worker-ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build: ./apps/web
+    init: true
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all(['/', '/api/health/ready'].map(p => fetch('http://127.0.0.1:3000' + p))).then(r => { if (r.some(x => !x.ok)) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  test-db:
+    image: postgres:17.9-bookworm
+    profiles: [test]
+    environment:
+      POSTGRES_USER: commerce_test
+      POSTGRES_PASSWORD: local-test-only
+      POSTGRES_DB: commerce_test
+      PGPASSWORD: local-test-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    networks: [test-net]
+    healthcheck: *postgres-health
+
+volumes:
+  dev-db:
+
+networks:
+  test-net:
+    internal: true

@@ -1,0 +1,70 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  PAYMENT_MODE: mock
+  PAYMENT_LIVE_ENABLED: "false"
+  LLM_PROVIDER: mock
+  LINE_MODE: fixtures
+  NEXT_TELEMETRY_DISABLED: "1"
+  TEST_DATABASE_URL: postgresql://commerce_test:local-test-only@test-db:5432/commerce_test
+
+jobs:
+  mock-stack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.22.1"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Rust checks
+        working-directory: backend
+        run: |
+          cargo fmt --all --check
+          cargo check --workspace --locked
+          cargo test --workspace --locked
+          cargo build --workspace --locked
+          for executable in api worker mcp-server; do
+            if PAYMENT_MODE=live "./target/debug/$executable" --check-config; then
+              echo "Live mode unexpectedly accepted by $executable"
+              exit 1
+            fi
+          done
+      - name: Web checks
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint -- --max-warnings=0
+          npm run build
+      - name: Scan for secrets
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" +            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo +            ghcr.io/gitleaks/gitleaks:v8.30.0 git --redact=100 --no-banner /repo
+      - name: Check Compose and database isolation
+        run: |
+          docker compose --profile test config --quiet
+          node scripts/require-test-db.mjs
+          if TEST_DATABASE_URL=postgresql://commerce@db:5432/commerce node scripts/require-test-db.mjs; then
+            echo "Development database unexpectedly accepted"
+            exit 1
+          fi
+          docker compose --profile test up --wait --wait-timeout 60 test-db
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -tAc 'SELECT current_database()' | grep -qx commerce_test
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/migrations/0001_sessions.sql
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 -f - < backend/tests/session_schema.sql
+      - name: Check mock stack readiness and same-origin API
+        run: |
+          docker compose up --build --wait --wait-timeout 120
+          curl --fail --silent http://127.0.0.1:3000/api/health/ready
+      - name: Stop test services
+        if: always()
+        run: docker compose --profile test down --volumes

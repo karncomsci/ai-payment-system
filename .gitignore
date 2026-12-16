@@ -1,0 +1,31 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+# Build and test output
+node_modules/
+.next/
+apps/web/next-env.d.ts
+out/
+dist/
+build/
+target/
+coverage/
+playwright-report/
+test-results/
+tools/
+design-system/
+docs/
+*.tsbuildinfo
+*.log
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+__pycache__/

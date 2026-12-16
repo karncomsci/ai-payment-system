@@ -1,0 +1,8 @@
+@import "tailwindcss";
+
+@theme {
+  --color-loom-ink: #182f29;
+  --color-loom-accent: #07684d;
+  --color-loom-wash: #e1f1e7;
+  --color-loom-paper: #fbfcf9;
+}

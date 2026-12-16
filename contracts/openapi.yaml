@@ -1,0 +1,973 @@
+openapi: 3.1.0
+info:
+  title: Dual-channel mock checkout
+  version: 0.2.0
+  description: Proposed Phase 3 contract. Error codes include FORBIDDEN, STALE_CART, QUOTE_EXPIRED, OUT_OF_STOCK,
+    CONFIRMATION_REQUIRED and PAYMENT_UNKNOWN.
+servers:
+- url: /api/v1
+paths:
+  /sessions:
+    post:
+      operationId: startSession
+      summary: Issue HttpOnly session cookie after Origin check
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties: {}
+              required: []
+      responses:
+        '201':
+          description: Issue HttpOnly session cookie after Origin check
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  csrf_token:
+                    type: string
+                    minLength: 1
+                required:
+                - csrf_token
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /products:
+    get:
+      operationId: products
+      summary: Browse catalog
+      security:
+      - session: []
+      responses:
+        '200':
+          description: Browse catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    product_id:
+                      type: string
+                      minLength: 1
+                    name:
+                      type: string
+                      minLength: 1
+                    variants:
+                      type: array
+                      items:
+                        type: object
+                        additionalProperties: false
+                        properties:
+                          variant_id:
+                            type: string
+                            minLength: 1
+                          price_minor:
+                            type: integer
+                            minimum: 0
+                          available:
+                            type: integer
+                            minimum: 0
+                        required:
+                        - variant_id
+                        - price_minor
+                        - available
+                  required:
+                  - product_id
+                  - name
+                  - variants
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /chat/messages:
+    get:
+      operationId: history
+      summary: Read own complete messages
+      security:
+      - session: []
+      responses:
+        '200':
+          description: Read own complete messages
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    message_id:
+                      type: string
+                      minLength: 1
+                    text:
+                      type: string
+                      minLength: 1
+                  required:
+                  - message_id
+                  - text
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    post:
+      operationId: chat
+      summary: Accept once per session and client_message_id
+      security:
+      - session: []
+        csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                client_message_id:
+                  type: string
+                  minLength: 1
+                text:
+                  type: string
+                  minLength: 1
+              required:
+              - client_message_id
+              - text
+      responses:
+        '202':
+          description: Accept once per session and client_message_id
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  message_id:
+                    type: string
+                    minLength: 1
+                required:
+                - message_id
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /events:
+    get:
+      operationId: events
+      summary: Authenticated SSE per channels.md
+      security:
+      - session: []
+      parameters:
+      - name: Last-Event-ID
+        in: header
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Authenticated SSE per channels.md
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                minLength: 1
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /cart:
+    get:
+      operationId: cart
+      summary: Latest owned cart
+      security:
+      - session: []
+      responses:
+        '200':
+          description: Latest owned cart
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /cart/items:
+    post:
+      operationId: updateCart
+      summary: Set quantity or remove at zero
+      security:
+      - session: []
+        csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                variant_id:
+                  type: string
+                  minLength: 1
+                quantity:
+                  type: integer
+                  minimum: 0
+                expected_version:
+                  type: integer
+                  minimum: 0
+              required:
+              - variant_id
+              - quantity
+              - expected_version
+      responses:
+        '200':
+          description: Set quantity or remove at zero
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cart'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /line/form-session:
+    post:
+      operationId: formSession
+      summary: Verify LINE identity and grant, issue restricted form cookie after Origin check
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                grant:
+                  type: string
+                  minLength: 1
+                id_token:
+                  type: string
+                  minLength: 1
+              required:
+              - grant
+              - id_token
+      responses:
+        '201':
+          description: Verify LINE identity and grant, issue restricted form cookie after Origin check
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  cart_id:
+                    type: string
+                    minLength: 1
+                    description: Bound to the verified grant and restricted form session.
+                  csrf_token:
+                    type: string
+                    minLength: 1
+                required:
+                - csrf_token
+                - cart_id
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /line/mock-checkout:
+    post:
+      operationId: resolveLineMockCheckout
+      summary: Verify LINE ID token and ownership before reading a mock link
+      description: Check Origin, signed ID token issuer, audience, expiry and subject against the LINE order owner. Require current unexpired LINK and pending mock attempt. Return no data on failure. Never create or settle a payment.
+      security:
+      - lineIdToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [checkout_ref]
+              properties:
+                checkout_ref: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Authorized read-only mock checkout, Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Payment'
+                - properties:
+                    status: {const: PENDING}
+                    method: {const: LINK}
+        default:
+          description: Invalid identity, wrong owner or unusable link
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /addresses:
+    post:
+      operationId: address
+      description: Match cart_id to the authenticated owner. For LINE require the exact cart and version bound to the form session. Reject mismatches before writing.
+      summary: Save delivery address for authorized cart
+      security:
+      - session: []
+        csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                cart_id:
+                  type: string
+                  minLength: 1
+                recipient:
+                  type: string
+                  minLength: 1
+                phone:
+                  type: string
+                  minLength: 1
+                address:
+                  type: string
+                  minLength: 1
+                postal_code:
+                  type: string
+                  minLength: 1
+              required:
+              - cart_id
+              - recipient
+              - phone
+              - address
+              - postal_code
+      responses:
+        '201':
+          description: Save delivery address for authorized cart
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  address_ref:
+                    type: string
+                    minLength: 1
+                required:
+                - address_ref
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /checkout/quote:
+    post:
+      operationId: quote
+      summary: Immutable quote with owner-bound actions
+      security:
+      - session: []
+        csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                cart_id:
+                  type: string
+                  minLength: 1
+                cart_version:
+                  type: integer
+                  minimum: 0
+                address_ref:
+                  type: string
+                  minLength: 1
+                shipping_option:
+                  type: string
+                  minLength: 1
+                coupon:
+                  type: string
+                  minLength: 1
+              required:
+              - cart_id
+              - cart_version
+              - address_ref
+              - shipping_option
+      responses:
+        '200':
+          description: Immutable quote with owner-bound actions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Quote'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /checkout/confirm:
+    post:
+      operationId: confirm
+      summary: Confirm first purchase or return original order
+      security:
+      - session: []
+        csrf: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                quote_id:
+                  type: string
+                  minLength: 1
+                quote_version:
+                  type: integer
+                  minimum: 0
+                action_ref:
+                  type: string
+                  minLength: 1
+                method:
+                  type: string
+                  enum:
+                  - LINK
+                  - PROMPTPAY_QR
+              required:
+              - quote_id
+              - quote_version
+              - action_ref
+              - method
+      responses:
+        '200':
+          description: Confirm first purchase or return original order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/{order_id}:
+    get:
+      operationId: order
+      summary: Current authorized order
+      security:
+      - session: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Current authorized order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/{order_id}/payment:
+    get:
+      operationId: payment
+      description: Owner web session only. When opening a mock URL, require the current checkout_url to match before display. During cancellation withhold the artifact and return 409 until changeStatus resolves.
+      summary: Read current payment without creating a new one
+      security:
+      - session: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Read current payment without creating a new one
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/{order_id}/method-change:
+    post:
+      operationId: requestChange
+      summary: Website only, request cancellation for this attempt once
+      security:
+      - session: []
+        csrf: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                payment_attempt_id:
+                  type: string
+                  minLength: 1
+                method:
+                  type: string
+                  enum:
+                  - LINK
+                  - PROMPTPAY_QR
+              required:
+              - payment_attempt_id
+              - method
+      responses:
+        '202':
+          description: Website only, request cancellation for this attempt once
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    get:
+      operationId: changeStatus
+      summary: Website only, obtain new action after verified cancellation
+      security:
+      - session: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Website only, obtain new action after verified cancellation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Change'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /orders/{order_id}/method-change/confirm:
+    post:
+      operationId: confirmChange
+      summary: Website only, new consent on the existing order
+      security:
+      - session: []
+        csrf: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Action'
+      responses:
+        '200':
+          description: Website only, new consent on the existing order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /line/webhook:
+    post:
+      operationId: lineWebhook
+      summary: Verify HMAC over unmodified bytes before JSON parsing and durable inbox commit
+      security:
+      - lineSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - destination
+              - events
+              properties:
+                destination:
+                  type: string
+                  minLength: 1
+                events:
+                  type: array
+                  items:
+                    type: object
+      responses:
+        '200':
+          description: Verify HMAC over unmodified bytes before JSON parsing and durable inbox commit
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
+            5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: session
+    csrf:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+    lineIdToken:
+      type: http
+      scheme: bearer
+      bearerFormat: LINE ID token
+    lineSignature:
+      type: apiKey
+      in: header
+      name: X-Line-Signature
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        retryable:
+          type: boolean
+        correlation_id:
+          type: string
+          minLength: 1
+      required:
+      - code
+      - message
+      - retryable
+      - correlation_id
+    Item:
+      type: object
+      additionalProperties: false
+      properties:
+        variant_id:
+          type: string
+          minLength: 1
+        quantity:
+          type: integer
+          minimum: 1
+        unit_price_minor:
+          type: integer
+          minimum: 0
+      required:
+      - variant_id
+      - quantity
+      - unit_price_minor
+    Cart:
+      type: object
+      additionalProperties: false
+      properties:
+        cart_id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+      required:
+      - cart_id
+      - version
+      - items
+    Quote:
+      type: object
+      additionalProperties: false
+      properties:
+        quote_id:
+          type: string
+          minLength: 1
+        version:
+          type: integer
+          minimum: 0
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+        subtotal_minor:
+          type: integer
+          minimum: 0
+        discount_minor:
+          type: integer
+          minimum: 0
+        shipping_minor:
+          type: integer
+          minimum: 0
+        tax_policy:
+          type: string
+          minLength: 1
+        tax_minor:
+          type: integer
+          minimum: 0
+        amount_minor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          enum:
+          - THB
+        expires_at:
+          type: string
+          format: date-time
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Action'
+      required:
+      - quote_id
+      - version
+      - items
+      - subtotal_minor
+      - discount_minor
+      - shipping_minor
+      - tax_policy
+      - tax_minor
+      - amount_minor
+      - currency
+      - expires_at
+      - actions
+    Action:
+      type: object
+      additionalProperties: false
+      properties:
+        method:
+          type: string
+          enum:
+          - LINK
+          - PROMPTPAY_QR
+        action_ref:
+          type: string
+          minLength: 1
+      required:
+      - method
+      - action_ref
+    Order:
+      type: object
+      additionalProperties: false
+      properties:
+        order_id:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum:
+          - PENDING_PAYMENT
+          - PAID
+          - CANCELLED
+          - REVIEW_REQUIRED
+        amount_minor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          enum:
+          - THB
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Item'
+      required:
+      - order_id
+      - status
+      - amount_minor
+      - currency
+      - items
+    Payment:
+      type: object
+      additionalProperties: false
+      properties:
+        order_id:
+          type: string
+          minLength: 1
+        payment_attempt_id:
+          type: string
+          minLength: 1
+        method:
+          type: string
+          enum:
+          - LINK
+          - PROMPTPAY_QR
+        mode:
+          type: string
+          enum:
+          - mock
+        status:
+          type: string
+          enum:
+          - CREATED
+          - PENDING
+          - UNKNOWN
+          - SUCCEEDED
+          - FAILED
+          - EXPIRED
+          - CANCELLED
+          - REVIEW_REQUIRED
+        amount_minor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          enum:
+          - THB
+        checkout_url:
+          pattern: "^https://[^/\\s]+/"
+          type: string
+          format: uri
+        qr_ref:
+          type: string
+          minLength: 1
+        expires_at:
+          type: string
+          format: date-time
+        verified_at:
+          type: string
+          format: date-time
+      required:
+      - order_id
+      - payment_attempt_id
+      - method
+      - mode
+      - status
+      - amount_minor
+      - currency
+      oneOf:
+      - properties:
+          status: {const: PENDING}
+          method: {const: LINK}
+        required: [checkout_url]
+        not: {required: [qr_ref]}
+      - properties:
+          status: {const: PENDING}
+          method: {const: PROMPTPAY_QR}
+        required: [qr_ref]
+        not: {required: [checkout_url]}
+      - properties:
+          status: {not: {const: PENDING}}
+        not:
+          anyOf:
+          - required: [checkout_url]
+          - required: [qr_ref]
+    Change:
+      type: object
+      additionalProperties: false
+      properties:
+        state:
+          type: string
+          enum:
+          - CANCELLING
+          - AWAITING_CONFIRMATION
+          - BLOCKED
+        action:
+          $ref: '#/components/schemas/Action'
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - state
+      if:
+        properties:
+          state: {const: AWAITING_CONFIRMATION}
+      then:
+        required: [action, expires_at]
+      else:
+        not:
+          anyOf:
+          - required: [action]
+          - required: [expires_at]
