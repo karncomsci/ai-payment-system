@@ -53,6 +53,7 @@ jobs:
           ghcr.io/gitleaks/gitleaks:v8.30.0 git --redact=100 --no-banner /repo
       - name: Check Compose and database isolation
         run: |
+          set -o pipefail
           docker compose --profile test config --quiet
           node scripts/require-test-db.mjs
           if TEST_DATABASE_URL=postgresql://commerce@db:5432/commerce node scripts/require-test-db.mjs; then
@@ -63,6 +64,14 @@ jobs:
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -tAc 'SELECT current_database()' | grep -qx commerce_test
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/migrations/0001_sessions.sql
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 -f - < backend/tests/session_schema.sql
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/migrations/0002_catalog.sql
+          for attempt in 1 2; do
+            docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 --single-transaction -f - < backend/seeds/mock.sql
+          done
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -v ON_ERROR_STOP=1 -f - < backend/tests/catalog_schema.sql
+          docker compose --profile test exec -T test-db createdb -U commerce_test commerce_restore_test
+          docker compose --profile test exec -T test-db pg_dump -U commerce_test -Fc commerce_test | docker compose --profile test exec -T test-db pg_restore -U commerce_test --exit-on-error --single-transaction -d commerce_restore_test
+          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_restore_test -v ON_ERROR_STOP=1 -f - < backend/tests/catalog_schema.sql
       - name: Check mock stack readiness and same-origin API
         run: |
           docker compose up --build --wait --wait-timeout 120
