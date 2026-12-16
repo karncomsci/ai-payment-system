@@ -1,0 +1,22 @@
+[workspace]
+members = [
+    "crates/ai-orchestrator",
+    "crates/api",
+    "crates/application",
+    "crates/domain",
+    "crates/infrastructure",
+    "crates/mcp-server",
+    "crates/worker",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+
+[workspace.dependencies]
+axum = { version = "=0.8.8", default-features = false, features = ["http1", "tokio"] }
+infrastructure = { path = "crates/infrastructure" }
+tokio = { version = "=1.49.0", features = ["macros", "net", "rt"] }
