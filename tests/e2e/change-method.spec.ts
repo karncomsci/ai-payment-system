@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { openStorefront } from "./storefront";
 
 function repoRoot(): string {
   let dir = process.cwd();
@@ -49,7 +50,7 @@ test.describe("US2 · Website method change (E17–E19, FR-006)", () => {
     page,
     context,
   }) => {
-    await page.goto("/");
+    await openStorefront(page);
     await addBlackTeeTwice(page);
     await saveBangkokAddressAndQuote(page);
 
@@ -120,7 +121,7 @@ test.describe("US2 · Website method change (E17–E19, FR-006)", () => {
     await expect(page.getByTestId("mock-checkout-card")).toHaveCount(0);
 
     // Return to the same order, then switch QR -> LINK while a second tab confirms the same change.
-    await page.goto(`/?order=${encodeURIComponent(orderId)}`);
+    await openStorefront(page, `/?order=${encodeURIComponent(orderId)}`);
     await expect(page.getByTestId("promptpay-qr")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("order-id")).toHaveText(orderId);
 
@@ -132,7 +133,7 @@ test.describe("US2 · Website method change (E17–E19, FR-006)", () => {
       if (req.url().endsWith("/method-change")) secondTabSwitchPosts += 1;
       if (req.url().endsWith("/method-change/confirm")) secondTabConfirmPosts += 1;
     });
-    await page2.goto(`/?order=${encodeURIComponent(orderId)}`);
+    await openStorefront(page2, `/?order=${encodeURIComponent(orderId)}`);
     await expect(page2.getByTestId("promptpay-qr")).toBeVisible({ timeout: 15_000 });
     await expect(page2.getByTestId("switch-method-button")).toBeVisible();
 

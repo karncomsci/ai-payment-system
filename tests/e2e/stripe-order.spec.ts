@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openStorefront } from "./storefront";
 
 async function stripeField(page: Page, name: string, role: "textbox" | "button" = "textbox"): Promise<Locator> {
   let field: Locator | undefined;
@@ -16,9 +17,7 @@ async function stripeField(page: Page, name: string, role: "textbox" | "button" 
 }
 
 async function reserveStripeOrder(page: Page) {
-  await page.goto("/");
-  const minimize = page.getByRole("button", { name: /ย่อหน้าต่างแชทผู้ช่วย AI|Minimize AI assistant/ });
-  if (await minimize.isVisible()) await minimize.click();
+  await openStorefront(page);
   await page.getByTestId("catalog-search").fill("เสื้อดำ");
   const product = page.getByTestId("variant-tee-black-m");
   await expect(product).toBeVisible();
@@ -154,7 +153,7 @@ test("changes a Stripe card order to PromptPay after retiring its original Sessi
   expect(firstPayment.method).toBe("STRIPE");
   expect((await lookupStripe(firstSession)).payment_method_types).toEqual(["card"]);
 
-  await page.goto("/");
+  await openStorefront(page);
   await page.getByTestId("switch-method-button").click();
   await expect(page.getByTestId("method-change-method")).toHaveText("Stripe PromptPay");
   expect((await lookupStripe(firstSession)).status).toBe("expired");

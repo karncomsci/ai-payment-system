@@ -9,7 +9,8 @@ test("opens the Saidee Store storefront", async ({ page }) => {
     page.getByRole("heading", { level: 1, name: "เลือกซื้อเสื้อผ้า" }),
   ).toBeVisible();
   await expect(page.locator('header nav a[href="#assistant"]')).toHaveCount(0);
-  await expect(page.getByTestId("line-oa-panel")).toBeVisible();
-  await expect(page.getByTestId("line-oa-qr")).toBeVisible();
-  await expect(page.getByTestId("line-oa-link")).toBeVisible();
+  await expect(page.getByTestId("line-oa-panel")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-drawer")).toBeVisible();
+  await page.getByTestId("chat-close").click();
+  await expect(page.getByTestId("chat-toggle")).toBeVisible();
 });

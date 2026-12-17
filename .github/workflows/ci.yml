@@ -83,6 +83,10 @@ jobs:
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_restore_test -v ON_ERROR_STOP=1 -f - < backend/tests/catalog_schema.sql
           docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_restore_test -v ON_ERROR_STOP=1 -f - < backend/tests/checkout_schema.sql
       - name: Check mock stack readiness and Playwright E2E
+        id: web_e2e
+        env:
+          E2E_CAPTURE_EVIDENCE: "true"
+          MOCK_PRIMARY_QUOTA_EXHAUSTED: "true"
         run: |
           cp .env.example .env
           docker compose up --build --wait --wait-timeout 120
@@ -93,6 +97,16 @@ jobs:
           echo "::add-mask::$ADMIN_E2E_CREDENTIAL"
           export ADMIN_E2E_CREDENTIAL
           npm --prefix apps/web run test:e2e
+      - name: Save browser evidence
+        if: always() && steps.web_e2e.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mock-browser-evidence
+          path: |
+            test-results/web/**/*.webm
+            test-results/web/**/*.png
+          retention-days: 7
+          compression-level: 0
       - name: Stop test services
         if: always()
         run: docker compose --profile test down --volumes

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { minimizeAssistant, openStorefront, postAssistantMessage } from "./storefront";
 
 function repoRoot(): string {
   let dir = process.cwd();
@@ -59,7 +60,7 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
   test("walks from search, cart edit, address, and 215 THB quote to TEST link and PAID without duplicate orders", async ({
     page,
   }) => {
-    await page.goto("/");
+    await openStorefront(page);
 
     // Mock mode indicator must always be explicit (FR-009).
     await expect(page.getByTestId("mock-banner")).toContainText(/TEST/);
@@ -82,8 +83,8 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     await expect(page.locator('a[href*="/mock/checkout"]')).toHaveCount(0);
 
     // Typing "ยืนยัน" in chat must NOT create an order or payment link without clicking the button.
-    await page.getByTestId("chat-input").fill("ยืนยัน");
-    await page.getByTestId("chat-send").click();
+    await postAssistantMessage(page, "ยืนยัน");
+    await minimizeAssistant(page);
     await expect(page.getByTestId("payment-checkout-link")).toHaveCount(0);
     await expect(page.getByTestId("order-id")).toHaveCount(0);
 
@@ -126,7 +127,7 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     // W4 + E02: Return to storefront and reload/reconnect SSE — must keep the exact same order ID
     // without issuing another POST /checkout/confirm and without falsely showing PAID prematurely.
     const postsBeforeReconnect = confirmPosts;
-    await page.goto("/");
+    await openStorefront(page);
     await page.reload();
 
     await expect(page.getByTestId("order-id")).toHaveText(orderId);
@@ -186,7 +187,7 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     browser,
     page,
   }) => {
-    await page.goto("/");
+    await openStorefront(page);
     await addBlackTeeTwice(page);
     await page.getByTestId("address-recipient").fill("เจ้าของตัวจริง");
     await page.getByTestId("address-phone").fill("0811111111");
@@ -196,13 +197,15 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     await page.getByTestId("confirm-method-LINK").click();
 
     const orderId = ((await page.getByTestId("order-id").textContent()) ?? "").trim();
-    const href = await page.getByTestId("payment-checkout-link").getAttribute("href");
+    const checkoutLink = page.getByTestId("payment-checkout-link");
+    await expect(checkoutLink).toBeVisible({ timeout: 15_000 });
+    const href = await checkoutLink.getAttribute("href");
     expect(href).toBeTruthy();
     const targetUrl = new URL(href!, page.url());
     const base = new URL("/", page.url()).href;
 
     // 1. Fresh context without session cookie must see no order data.
-    const anonContext = await browser.newContext();
+    const anonContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const anonPage = await anonContext.newPage();
     await anonPage.goto(targetUrl.href);
     await expect(anonPage.getByTestId("mock-checkout-unauthorized")).toBeVisible();
@@ -211,7 +214,7 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     await anonContext.close();
 
     // 2. Another shopper session must also be denied and see no order data.
-    const otherContext = await browser.newContext();
+    const otherContext = await browser.newContext({ ignoreHTTPSErrors: true });
     const otherPage = await otherContext.newPage();
     await otherPage.goto(base);
     await otherPage.goto(targetUrl.href);
@@ -224,16 +227,17 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
   test("keeps cart and ownership stable when the primary agent quota is exhausted after a cart edit", async ({
     page,
   }) => {
-    await page.goto("/");
+    await openStorefront(page);
     await addBlackTeeTwice(page);
 
     const cartBefore = await (await page.request.get("/api/v1/cart")).json();
-    await page.getByTestId("chat-input").fill("ดูตะกร้า");
-    await page.getByTestId("chat-send").click();
+    await postAssistantMessage(page, "ดูตะกร้า");
     await expect(page.locator(".assistant-message").last()).toContainText(
       "นี่คือตะกร้าปัจจุบันครับ",
       { timeout: 10_000 },
     );
+
+    await minimizeAssistant(page);
 
     // The chat turn must not replay or duplicate the cart command, and ownership stays the same.
     const cartAfter = await (await page.request.get("/api/v1/cart")).json();

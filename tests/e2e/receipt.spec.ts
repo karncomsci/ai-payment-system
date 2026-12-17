@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { openStorefront } from "./storefront";
 
 function repoRoot(): string {
   let dir = process.cwd();
@@ -29,7 +30,7 @@ test.describe("US4 · Receipt PDF & Email (FR-011, FR-012, E23–E26, SC-006)", 
   test("shows receipt popup automatically on PAID, downloads PDF without email, validates & sends email, and dismisses", async ({
     page,
   }) => {
-    await page.goto("/");
+    await openStorefront(page);
 
     // Create order via Payment Link and settle to PAID.
     await page.getByTestId("catalog-search").fill("เสื้อดำ");

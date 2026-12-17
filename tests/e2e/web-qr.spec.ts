@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import { minimizeAssistant, openStorefront, postAssistantMessage } from "./storefront";
 
 function repoRoot(): string {
   let dir = process.cwd();
@@ -60,7 +61,7 @@ test.describe("US2 · Website PromptPay QR (Q1–Q4, W2, FR-007, FR-009)", () =>
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
-    await page.goto("/");
+    await openStorefront(page);
     await expect(page.getByTestId("mock-banner")).toContainText(/TEST/);
 
     // Q1: search, stock, cart edit 1 -> 2, Bangkok address, 215 THB quote.
@@ -91,8 +92,8 @@ test.describe("US2 · Website PromptPay QR (Q1–Q4, W2, FR-007, FR-009)", () =>
     expect(before.method_change_requests).toBe(0);
 
     // Typing "ยืนยัน" in chat still creates nothing without confirming the button.
-    await page.getByTestId("chat-input").fill("ยืนยัน");
-    await page.getByTestId("chat-send").click();
+    await postAssistantMessage(page, "ยืนยัน");
+    await minimizeAssistant(page);
     const stillBefore = JSON.parse(runHelper("mock-stack-counts.mjs"));
     expect(stillBefore.orders).toBe(0);
     expect(stillBefore.inventory_reservations).toBe(0);
