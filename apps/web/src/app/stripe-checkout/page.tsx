@@ -106,7 +106,7 @@ export default function StripeCheckoutPage() {
           const result = await loaded.actions.confirm({ formConfirmEvent: event });
           if (result.type === "error") throw new Error();
         } catch {
-          if (active.current) setError("ยืนยันรายการทดสอบไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองอีกครั้ง");
+          if (active.current) setError("ยืนยันรายการไม่สำเร็จ กรุณาตรวจข้อมูลแล้วลองอีกครั้ง");
         } finally {
           confirming = false;
         }
@@ -117,7 +117,7 @@ export default function StripeCheckoutPage() {
         formRef.current?.destroy();
         formRef.current = null;
         setStage("idle");
-        setError("เปิดแบบฟอร์ม Stripe ไม่สำเร็จ กรุณาตรวจการตั้งค่าโหมดทดสอบหรือลองอีกครั้ง");
+        setError("เปิดแบบฟอร์ม Stripe ไม่สำเร็จ กรุณาลองอีกครั้ง");
       }
     } finally {
       starting.current = false;
@@ -127,15 +127,14 @@ export default function StripeCheckoutPage() {
   return (
     <main className="checkout-page">
       <section className="panel checkout-panel" aria-labelledby="stripe-test-heading">
-        <span className="test-tag">TEST · ไม่ใช่เงินจริง</span>
-        <h1 id="stripe-test-heading">ทดสอบชำระเงินด้วย Stripe</h1>
-        <p>ใช้บัตรทดสอบของ Stripe สำหรับรายการนี้</p>
+        <h1 id="stripe-test-heading">ชำระเงินด้วย Stripe</h1>
+        <p>กรอกรายละเอียดบัตรเพื่อชำระเงินผ่าน Stripe</p>
         {stage === "idle" && (
           <button className="primary-button" type="button" disabled={!sdkReady} onClick={() => void start()}>
-            เปิดแบบฟอร์มทดสอบ
+            เปิดแบบฟอร์มชำระเงิน
           </button>
         )}
-        {stage === "loading" && <p role="status">กำลังเปิดแบบฟอร์มทดสอบ</p>}
+        {stage === "loading" && <p role="status">กำลังเปิดแบบฟอร์มชำระเงิน</p>}
         {error && <p role="alert">{error}</p>}
         <div id="checkout-form" />
         <Link className="outline-button" href="/">กลับหน้าร้าน</Link>

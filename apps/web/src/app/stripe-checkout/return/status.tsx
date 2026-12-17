@@ -27,15 +27,15 @@ export function ReturnStatus({ id }: { id: string | null }) {
     return () => controller.abort();
   }, [id, check]);
 
-  if (!id) return <p role="status">ไม่พบเลขอ้างอิงรายการทดสอบ</p>;
+  if (!id) return <p role="status">ไม่พบเลขอ้างอิงรายการ</p>;
   const text = {
     checking: "กำลังตรวจสอบสถานะกับ Stripe",
-    paid: "ชำระเงินทดสอบสำเร็จ",
-    pending: "Stripe ยังไม่ยืนยันการชำระเงินทดสอบ",
+    paid: "ชำระเงินสำเร็จ",
+    pending: "Stripe ยังไม่ยืนยันการชำระเงิน",
     settling: "Stripe รับชำระแล้ว ร้านกำลังตรวจสอบคำสั่งซื้อ",
     review: "คำสั่งซื้อนี้ต้องตรวจสอบเพิ่มเติม",
-    expired: "รายการทดสอบหมดอายุแล้ว",
-    unavailable: "ตรวจสอบสถานะรายการทดสอบไม่ได้",
+    expired: "รายการหมดอายุแล้ว",
+    unavailable: "ตรวจสอบสถานะรายการไม่ได้",
   }[status];
 
   return (

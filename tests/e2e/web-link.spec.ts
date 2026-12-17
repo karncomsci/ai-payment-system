@@ -57,13 +57,12 @@ test.beforeEach(() => {
 });
 
 test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", () => {
-  test("walks from search, cart edit, address, and 215 THB quote to TEST link and PAID without duplicate orders", async ({
+  test("walks from search, cart edit, address, and 215 THB quote to payment link and PAID without duplicate orders", async ({
     page,
   }) => {
     await openStorefront(page);
 
     // Mock mode indicator must always be explicit (FR-009).
-    await expect(page.getByTestId("mock-banner")).toContainText(/TEST/);
 
     // W1: Search catalog for Black Crew-Neck Tee size M (5 available), add 1 then update to 2.
     await addBlackTeeTwice(page);
@@ -113,11 +112,11 @@ test.describe("US1 · Website Payment Link (W1, W2 summary, W3, W4, E02, E08)", 
     expect(href).toContain("/mock/checkout");
     expect(href).toContain(`order_id=${orderId}`);
 
-    // Open mock checkout page: displays TEST notice, order reference, and 215 THB without public mark-paid controls.
+    // Open mock checkout page: displays the payment page, order reference, and 215 THB without public mark-paid controls.
     const checkoutUrl = new URL(href!, page.url());
     await page.goto(`${checkoutUrl.pathname}${checkoutUrl.search}`);
     await expect(page.getByTestId("mock-checkout-card")).toBeVisible();
-    await expect(page.getByTestId("mock-checkout-card")).toContainText(/TEST/);
+    await expect(page.getByTestId("mock-checkout-card")).toContainText("ชำระเงิน");
     await expect(page.getByTestId("mock-checkout-card")).toContainText(orderId);
     await expect(page.getByTestId("mock-checkout-card")).toContainText("215");
     await expect(

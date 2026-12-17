@@ -54,7 +54,7 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
       });
       if (response.ok) {
         setSettings(await response.json());
-        setStatus("บันทึกการตั้งค่าจำลองแล้ว");
+        setStatus("บันทึกการตั้งค่าแล้ว");
       } else if (response.status === 409) {
         setStatus("การตั้งค่าถูกเปลี่ยน กรุณาเปิดเมนูนี้ใหม่ก่อนแก้ไข");
       } else {
@@ -82,7 +82,7 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
           </li>
         ))}
       </ul>
-      <h3>ลำดับผู้ช่วยในโหมดจำลอง</h3>
+      <h3>ลำดับผู้ช่วย</h3>
       {status && <p role="status">{status}</p>}
       {settings && (
         <form className="address-form" onSubmit={save}>

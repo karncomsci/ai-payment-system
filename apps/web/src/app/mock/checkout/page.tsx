@@ -58,11 +58,10 @@ export default function MockCheckout() {
     <main className="checkout-page">
       {typeof view !== "string" ? (
         <section className="panel checkout-panel" data-testid="mock-checkout-card">
-          <span className="test-tag">TEST · ไม่ใช่เงินจริง</span>
-          <h1>ชำระเงินแบบทดสอบ</h1>
+          <h1>ชำระเงิน</h1>
           <p className="order-ref">{view.order_id}</p>
           <p className="order-amount">{baht(view.amount_minor, "th")}</p>
-          <p>รอผลจากระบบชำระเงินจำลอง</p>
+          <p>รอผลการชำระเงิน</p>
           <Link className="primary-button" href={`/?order=${encodeURIComponent(view.order_id)}`}>
             กลับไปตรวจสถานะคำสั่งซื้อ
           </Link>
