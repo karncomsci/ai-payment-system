@@ -94,7 +94,7 @@ export default function AdminPage() {
         body: JSON.stringify({ handle: fields.get("handle"), credential: fields.get("credential") }),
       });
       if (response.ok) setSession(await response.json());
-      else if (response.status === 401) setNotice("ชื่อบัญชีหรือรหัสเข้าระบบไม่ถูกต้อง");
+      else if (response.status === 401) setNotice("ชื่อบัญชีหรือรหัสผ่านไม่ถูกต้อง");
       else if (response.status === 429) setNotice("มีการลองเข้าระบบหลายครั้ง กรุณารอแล้วลองใหม่");
       else setNotice("เข้าระบบไม่ได้ กรุณาลองอีกครั้ง");
     } catch {
