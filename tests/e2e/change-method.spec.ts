@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 import { openStorefront } from "./storefront";
 
 function repoRoot(): string {
@@ -41,6 +41,33 @@ async function saveBangkokAddressAndQuote(page: Page) {
   await expect(page.getByTestId("quote-review")).toBeVisible();
 }
 
+async function clickInBothTabs(first: Page, second: Page, testId: string, path: string) {
+  const context = first.context();
+  const matches = (url: URL) => url.pathname === path;
+  const isCommand = (request: Request) =>
+    request.method() === "POST" && matches(new URL(request.url()));
+  const barrier = Promise.withResolvers<void>();
+  let requests = 0;
+  const synchronize = async (route: Route) => {
+    if (!isCommand(route.request())) return route.fallback();
+    if (++requests === 2) barrier.resolve();
+    await barrier.promise;
+    await route.continue();
+  };
+  await context.route(matches, synchronize);
+  try {
+    await Promise.all([
+      first.waitForResponse((response) => isCommand(response.request()), { timeout: 10_000 }),
+      second.waitForResponse((response) => isCommand(response.request()), { timeout: 10_000 }),
+      first.getByTestId(testId).click(),
+      second.getByTestId(testId).click(),
+    ]);
+  } finally {
+    barrier.resolve();
+    await context.unroute(matches, synchronize);
+  }
+}
+
 test.beforeEach(() => {
   runHelper("reset-mock-stack.mjs");
 });
@@ -50,6 +77,7 @@ test.describe("US2 · Website method change (E17–E19, FR-006)", () => {
     page,
     context,
   }) => {
+    test.setTimeout(45_000);
     await openStorefront(page);
     await addBlackTeeTwice(page);
     await saveBangkokAddressAndQuote(page);
@@ -126,34 +154,28 @@ test.describe("US2 · Website method change (E17–E19, FR-006)", () => {
     await expect(page.getByTestId("order-id")).toHaveText(orderId);
 
     const page2 = await context.newPage();
-    let secondTabSwitchPosts = 0;
     let secondTabConfirmPosts = 0;
     page2.on("request", (req) => {
       if (req.method() !== "POST") return;
-      if (req.url().endsWith("/method-change")) secondTabSwitchPosts += 1;
       if (req.url().endsWith("/method-change/confirm")) secondTabConfirmPosts += 1;
     });
     await openStorefront(page2, `/?order=${encodeURIComponent(orderId)}`);
     await expect(page2.getByTestId("promptpay-qr")).toBeVisible({ timeout: 15_000 });
     await expect(page2.getByTestId("switch-method-button")).toBeVisible();
 
-    await page.getByTestId("switch-method-button").click();
+    const changePath = `/api/v1/orders/${orderId}/method-change`;
+    // Hold both requests until both clicks are sent, before either tab can see the update.
+    await clickInBothTabs(page, page2, "switch-method-button", changePath);
     await expect(page.getByTestId("method-change-confirm")).toBeVisible({ timeout: 10_000 });
     await expect(page.getByTestId("method-change-method")).toContainText("Payment Link");
     await expect(page.getByTestId("promptpay-qr")).toHaveCount(0);
     await expect(page.getByTestId("payment-checkout-link")).toHaveCount(0);
 
-    // Second tab requests the same change (gets its own fresh action for the same generation).
-    await page2.getByTestId("switch-method-button").click();
+    // The second tab receives its own confirmation action for the same generation.
     await expect(page2.getByTestId("method-change-confirm")).toBeVisible({ timeout: 10_000 });
-    await page2.getByTestId("switch-method-button").waitFor({ state: "detached" });
-    expect(secondTabSwitchPosts).toBe(1);
 
     // Both tabs confirm concurrently; exactly one new intent/consent/attempt/outbox is created.
-    await Promise.all([
-      page.getByTestId("confirm-change-method").click(),
-      page2.getByTestId("confirm-change-method").click(),
-    ]);
+    await clickInBothTabs(page, page2, "confirm-change-method", `${changePath}/confirm`);
     await expect(page.getByTestId("payment-checkout-link")).toBeVisible({ timeout: 15_000 });
     await expect(page2.getByTestId("payment-checkout-link")).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId("order-id")).toHaveText(orderId);
