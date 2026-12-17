@@ -8,7 +8,7 @@ test("signs in, opens the permitted admin tools, and revokes the session", async
   await page.goto("/admin");
   await expect(page.getByRole("heading", { name: "จัดการร้าน Saidee Store" })).toBeVisible();
   await page.getByLabel("ชื่อบัญชี").fill(handle!);
-  await page.getByLabel("รหัสเข้าระบบ").fill(credential!);
+  await page.getByLabel("รหัสผ่าน").fill(credential!);
   await page.getByRole("button", { name: "เข้าสู่ระบบ", exact: true }).click();
 
   const navigation = page.getByRole("navigation", { name: "เมนูจัดการร้าน" });
