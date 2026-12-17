@@ -1,4 +1,4 @@
-//! Receipt PDF download and optional one-shot email delivery routes (T057–T058, FR-011, FR-012).
+//! Receipt PDF download and optional one-shot email delivery routes (T057–T058, E23–E26).
 //!
 //! Security & privacy guarantees:
 //! - Strictly requires an authenticated owner session and a `PAID` order with a committed settlement.

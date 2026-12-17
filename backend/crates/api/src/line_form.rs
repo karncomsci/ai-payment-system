@@ -1,10 +1,5 @@
 //! LINE LIFF ID token verification and one-time `form_grants` session exchange (T042, FR-003, FR-004, L2).
 
-use std::{
-    io::Write,
-    process::{Command, Stdio},
-};
-
 use axum::{
     Router,
     extract::State,
@@ -94,14 +89,14 @@ pub fn sign_test_line_id_token(secret: &str, iss: &str, aud: &str, sub: &str, ex
 /// Verify a LINE ID token on the server: signature, `iss`, `aud`, `exp`, and non-empty `sub`.
 /// - In `LINE_MODE=fixtures` (`!config.real_mode`): verifies local HS256 test tokens offline.
 /// - In `LINE_MODE=real` (`config.real_mode`): verifies real LIFF RS256/ES256 ID tokens via
-///   LINE's official `POST https://api.line.me/oauth2/v2.1/verify` endpoint (`curl --config -`).
-pub fn verify_line_id_token(
+///   LINE's official `POST https://api.line.me/oauth2/v2.1/verify` endpoint.
+pub async fn verify_line_id_token(
     token: &str,
     config: &LineConfig,
     now_unix: i64,
 ) -> Result<VerifiedLineIdToken, ApiError> {
     let claims = if config.real_mode {
-        verify_real_line_id_token_via_api(token, &config.login_channel_id)?
+        verify_real_line_id_token_via_api(token, &config.login_channel_id).await?
     } else {
         verify_fixture_hs256_id_token(token, config)?
     };
@@ -165,7 +160,10 @@ fn verify_fixture_hs256_id_token(token: &str, config: &LineConfig) -> Result<Jwt
         .map_err(|_| ApiError::unauthorized("Invalid LINE ID token claims"))
 }
 
-fn verify_real_line_id_token_via_api(token: &str, client_id: &str) -> Result<JwtClaims, ApiError> {
+async fn verify_real_line_id_token_via_api(
+    token: &str,
+    client_id: &str,
+) -> Result<JwtClaims, ApiError> {
     let encoded = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("id_token", token)
         .append_pair("client_id", client_id)
@@ -174,37 +172,20 @@ fn verify_real_line_id_token_via_api(token: &str, client_id: &str) -> Result<Jwt
         "url = \"https://api.line.me/oauth2/v2.1/verify\"\n\
          request = \"POST\"\n\
          header = \"Content-Type: application/x-www-form-urlencoded\"\n\
+         header = \"Accept: application/json\"\n\
          data-raw = \"{}\"\n",
-        encoded.replace('\\', "\\\\").replace('"', "\\\"")
+        infrastructure::curl::escape_config(&encoded)
     );
 
-    let mut child = Command::new("curl")
-        .args([
-            "--silent",
-            "--show-error",
-            "--fail",
-            "--max-time",
-            "8",
-            "--config",
-            "-",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| ApiError::internal())?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(cfg.as_bytes());
-    }
-    let out = child.wait_with_output().map_err(|_| ApiError::internal())?;
-    if !out.status.success() {
-        return Err(ApiError::unauthorized(
-            "LINE ID token verification rejected",
-        ));
-    }
-    serde_json::from_slice(&out.stdout)
-        .map_err(|_| ApiError::unauthorized("Invalid LINE verify response"))
+    let out = infrastructure::curl::request(cfg, 8)
+        .await
+        .map_err(|error| match error {
+            infrastructure::curl::CurlError::Unavailable => ApiError::internal(),
+            infrastructure::curl::CurlError::Failed => {
+                ApiError::unauthorized("LINE ID token verification rejected")
+            }
+        })?;
+    serde_json::from_slice(&out).map_err(|_| ApiError::unauthorized("Invalid LINE verify response"))
 }
 
 /// Issue a one-time `form_grants` token for a LINE cart (stores only SHA-256 hash in DB).
@@ -330,7 +311,8 @@ async fn exchange_form_session(
         return Err(ApiError::bad_request("grant and id_token are required"));
     }
 
-    let verified = verify_line_id_token(id_token, &state.config.line, Utc::now().timestamp())?;
+    let verified =
+        verify_line_id_token(id_token, &state.config.line, Utc::now().timestamp()).await?;
     let token_hash = sha256_bytes(grant.as_bytes());
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;

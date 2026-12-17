@@ -1,6 +1,6 @@
 //! Server-side receipt snapshot loading, email validation, and pure-Rust PDF rendering (T057).
 //!
-//! Enforces FR-011 and FR-012:
+//! Enforces E23–E26:
 //! - Strictly requires an authenticated owner and a `PAID` order with a committed `settlements` row.
 //! - Uses only server-verified order, quote, address, and settlement snapshots (never client input).
 //! - Renders a valid `%PDF-1.4` document containing order ID, payment time, items, discount,

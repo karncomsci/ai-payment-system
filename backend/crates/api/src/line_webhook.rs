@@ -11,7 +11,12 @@
 //!   `ON CONFLICT DO NOTHING` (ignoring `isRedelivery`) and commits BEFORE returning `200 OK`.
 //! - Returns `500` (`retryable: true`) if durable persistence fails so LINE can redeliver.
 
-use axum::{Router, extract::State, response::Response, routing::post};
+use axum::{
+    Router,
+    extract::{DefaultBodyLimit, State},
+    response::Response,
+    routing::post,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
@@ -28,7 +33,10 @@ const MAX_WEBHOOK_BYTES: usize = 256 * 1024;
 
 pub fn routes(state: AppState) -> Router {
     Router::new()
-        .route("/api/v1/line/webhook", post(line_webhook))
+        .route(
+            "/api/v1/line/webhook",
+            post(line_webhook).layer(DefaultBodyLimit::max(MAX_WEBHOOK_BYTES)),
+        )
         .with_state(state)
 }
 

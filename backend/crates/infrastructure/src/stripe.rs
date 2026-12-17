@@ -1,11 +1,9 @@
-use std::{
-    env,
-    io::Write,
-    process::{Command, Stdio},
-};
+use std::env;
 
 use serde::Deserialize;
 use url::{Url, form_urlencoded::Serializer};
+
+use crate::curl;
 
 const SESSIONS: &str = "https://api.stripe.com/v1/checkout/sessions";
 const API_VERSION: &str = "2026-03-25.dahlia";
@@ -104,22 +102,21 @@ impl Stripe {
         url: String,
         create: Option<(String, String)>,
     ) -> Result<Session, StripeError> {
-        let key = self.key.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut config = format!("url = \"{url}\"\nheader = \"Authorization: Bearer {key}\"\nheader = \"Stripe-Version: {API_VERSION}\"\n");
-            if let Some((body, idempotency_key)) = create {
-                config.push_str(&format!("header = \"Idempotency-Key: {idempotency_key}\"\nheader = \"Content-Type: application/x-www-form-urlencoded\"\ndata-raw = \"{body}\"\n"));
-            }
-            // Keep the validated test key on stdin and out of command arguments and logs.
-            let mut process = Command::new("curl")
-                .args(["--disable", "--config", "-", "--proto", "=https", "--silent", "--fail", "--max-time", "15", "--max-filesize", "262144"])
-                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-                .spawn().map_err(|_| StripeError)?;
-            let written = process.stdin.take().expect("piped stdin").write_all(config.as_bytes());
-            let output = process.wait_with_output().map_err(|_| StripeError)?;
-            if written.is_err() || !output.status.success() { return Err(StripeError); }
-            serde_json::from_slice(&output.stdout).map_err(|_| StripeError)
-        }).await.map_err(|_| StripeError)?
+        let mut config = format!(
+            "url = \"{}\"\nheader = \"Authorization: Bearer {}\"\nheader = \"Stripe-Version: {API_VERSION}\"\n",
+            curl::escape_config(&url),
+            curl::escape_config(&self.key)
+        );
+        if let Some((body, idempotency_key)) = create {
+            config.push_str(&format!(
+                "header = \"Idempotency-Key: {}\"\nheader = \"Content-Type: application/x-www-form-urlencoded\"\ndata-raw = \"{}\"\n",
+                curl::escape_config(&idempotency_key),
+                curl::escape_config(&body)
+            ));
+        }
+        // Keep the validated test key on stdin and out of command arguments and logs.
+        let output = curl::request(config, 15).await.map_err(|_| StripeError)?;
+        serde_json::from_slice(&output).map_err(|_| StripeError)
     }
 }
 

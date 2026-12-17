@@ -1,4 +1,4 @@
-//! Receipt email delivery adapter in mock mode (T058, FR-011, E24–E26).
+//! Receipt email delivery adapter in mock mode (T058, E24–E26).
 //!
 //! Security & privacy invariants:
 //! - Never persists recipient email addresses to the database.
