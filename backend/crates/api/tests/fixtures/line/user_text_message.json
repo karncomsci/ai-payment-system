@@ -1,0 +1,1 @@
+{"destination":"U11111111111111111111111111111111","events":[{"type":"message","webhookEventId":"01JLINEUSERMSG000000000001","timestamp":1765872000000,"replyToken":"reply-token-fixture-001","deliveryContext":{"isRedelivery":false},"source":{"type":"user","userId":"Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"message":{"id":"100001","type":"text","text":"หาเสื้อดำไซซ์ M"}}]}

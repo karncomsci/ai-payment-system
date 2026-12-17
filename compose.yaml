@@ -24,11 +24,30 @@ services:
 
   api:
     image: loom-backend:dev
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     init: true
     environment:
       <<: *mock-environment
       API_BIND_ADDR: 0.0.0.0:8080
+      DATABASE_URL: postgres://commerce:local-dev-only@db:5432/commerce
+      SEED_MOCK_CATALOG: "true"
+      WEB_ALLOWED_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
+      MOCK_CHECKOUT_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
+      SESSION_COOKIE_SECURE: "true"
+      STRIPE_CHECKOUT_TEST_ENABLED: "${STRIPE_CHECKOUT_TEST_ENABLED:-false}"
+      STRIPE_ORDER_TEST_ENABLED: "${STRIPE_ORDER_TEST_ENABLED:-false}"
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_TEST_PRICE_ID: ${STRIPE_TEST_PRICE_ID:-}
+      MOCK_PRIMARY_QUOTA_EXHAUSTED: "${MOCK_PRIMARY_QUOTA_EXHAUSTED:-false}"
+      LINE_CHANNEL_SECRET: "${LINE_CHANNEL_SECRET:-}"
+      LINE_CHANNEL_ACCESS_TOKEN: "${LINE_CHANNEL_ACCESS_TOKEN:-}"
+      LINE_DESTINATION: "${LINE_DESTINATION:-}"
+      LINE_LOGIN_CHANNEL_ID: "${LINE_LOGIN_CHANNEL_ID:-}"
+      LINE_LIFF_ID: "${LINE_LIFF_ID:-}"
     depends_on:
       db:
         condition: service_healthy
@@ -46,6 +65,16 @@ services:
     environment:
       <<: *mock-environment
       WORKER_READY_FILE: /tmp/loom-worker-ready
+      STRIPE_ORDER_TEST_ENABLED: "${STRIPE_ORDER_TEST_ENABLED:-false}"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+      DATABASE_URL: postgres://commerce:local-dev-only@db:5432/commerce
+      MOCK_CHECKOUT_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
+      LINE_CHANNEL_SECRET: "${LINE_CHANNEL_SECRET:-}"
+      LINE_CHANNEL_ACCESS_TOKEN: "${LINE_CHANNEL_ACCESS_TOKEN:-}"
+      LINE_DESTINATION: "${LINE_DESTINATION:-}"
+      LINE_LOGIN_CHANNEL_ID: "${LINE_LOGIN_CHANNEL_ID:-}"
+      LINE_LIFF_ID: "${LINE_LIFF_ID:-}"
     tmpfs:
       - /tmp
     depends_on:
@@ -62,8 +91,6 @@ services:
   web:
     build: ./apps/web
     init: true
-    ports:
-      - "127.0.0.1:${WEB_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy
@@ -72,6 +99,20 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  local-https:
+    image: caddy:2.10.2-alpine
+    environment:
+      MOCK_WEB_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:80"
+      - "127.0.0.1:${WEB_TLS_PORT:-3443}:443"
+    volumes:
+      - ./scripts/local-checkout.Caddyfile:/etc/caddy/Caddyfile:ro
+      - dev-tls:/data
+    depends_on:
+      web:
+        condition: service_healthy
 
   test-db:
     image: postgres:17.9-bookworm
@@ -83,12 +124,15 @@ services:
       PGPASSWORD: local-test-only
     tmpfs:
       - /var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${TEST_DB_PORT:-5433}:5432"
     networks: [test-net]
     healthcheck: *postgres-health
 
 volumes:
   dev-db:
+  dev-tls:
 
 networks:
   test-net:
-    internal: true
+    driver: bridge

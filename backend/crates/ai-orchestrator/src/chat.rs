@@ -1,0 +1,584 @@
+//! Session-scoped turn orchestration for the mock checkout flow.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    future::Future,
+    pin::Pin,
+    time::Duration,
+};
+
+use application::{
+    cart::{self, Cart, CartError, CartItem, ProductSummary},
+    identity::Principal,
+    quote::{self, Quote, QuoteError, QuoteItem, QuoteRequest},
+};
+use chrono::{DateTime, Utc};
+use serde::Deserialize;
+use serde_json::Value;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+const MAX_MESSAGE_BYTES: usize = 4096;
+const MAX_PROPOSAL_BYTES: usize = 4096;
+const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum AgentId {
+    Claude,
+    Codex,
+    Gemini,
+}
+
+/// Set by the trusted host after checking the subscription and official sign-in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SubscriptionState {
+    Ready,
+    LoginRequired,
+    Unverified,
+}
+
+pub struct Agent<'a> {
+    pub id: AgentId,
+    pub subscription: SubscriptionState,
+    pub provider: &'a dyn LlmProvider,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Route<'a> {
+    pub agents: &'a [Agent<'a>],
+    pub automatic_fallback: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Language {
+    Thai,
+    English,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CartChange {
+    pub variant_id: Uuid,
+    pub quantity: i32,
+    pub expected_version: i64,
+}
+
+/// A write intent established by the authenticated channel, never supplied by the model.
+#[derive(Clone, Copy)]
+pub enum CustomerIntent<'a> {
+    Conversation,
+    SetQuantity(CartChange),
+    RequestQuote {
+        address_id: Uuid,
+        shipping_option: &'a str,
+        coupon: Option<&'a str>,
+        cart_version: i64,
+    },
+}
+
+pub struct Turn<'a> {
+    pub cart_id: Uuid,
+    pub quote_id: Option<Uuid>,
+    pub language: Language,
+    pub message: &'a str,
+    pub intent: CustomerIntent<'a>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AllowedIntent {
+    Conversation,
+    SetQuantity(CartChange),
+    RequestQuote,
+}
+
+/// The provider receives no session, owner, cart, address or confirmation identifiers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Context<'a> {
+    pub language: Language,
+    pub channel: &'a str,
+    pub message: &'a str,
+    pub cart_version: i64,
+    pub line_count: usize,
+    pub can_confirm: bool,
+    pub intent: AllowedIntent,
+}
+
+pub struct ModelInput<'a> {
+    pub system_prompt: &'a str,
+    pub context: Context<'a>,
+    pub tool_schemas: &'a [(&'static str, &'a Value)],
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum ProviderError {
+    QuotaExhausted,
+    LoginRequired,
+    Unavailable,
+}
+
+pub type Proposal<'a> = Pin<Box<dyn Future<Output = Result<String, ProviderError>> + Send + 'a>>;
+
+pub trait LlmProvider: Send + Sync {
+    fn propose<'a>(&'a self, input: ModelInput<'a>) -> Proposal<'a>;
+}
+
+/// Deterministic local provider. It never contacts an external service.
+pub struct MockLlm;
+
+impl LlmProvider for MockLlm {
+    fn propose<'a>(&'a self, input: ModelInput<'a>) -> Proposal<'a> {
+        Box::pin(async move {
+            let proposal = match input.context.intent {
+                AllowedIntent::SetQuantity(change) => serde_json::json!({
+                    "tool": "update_cart",
+                    "variant_id": change.variant_id,
+                    "quantity": change.quantity,
+                    "expected_version": change.expected_version,
+                }),
+                AllowedIntent::RequestQuote => serde_json::json!({"tool": "quote_checkout"}),
+                AllowedIntent::Conversation => {
+                    let query = input.context.message.trim();
+                    match query.to_ascii_lowercase().as_str() {
+                        "ตะกร้า" | "ดูตะกร้า" | "cart" | "show my cart" =>
+                        {
+                            serde_json::json!({"tool": "get_cart"})
+                        }
+                        "ติดต่อพนักงาน" | "ขอคุยกับพนักงาน" | "contact staff" | "talk to a person" =>
+                        {
+                            serde_json::json!({"tool": "handoff"})
+                        }
+                        question
+                            if [
+                                "คืนสินค้า",
+                                "เปลี่ยนสินค้า",
+                                "รับประกัน",
+                                "refund",
+                                "return policy",
+                                "warranty",
+                            ]
+                            .iter()
+                            .any(|term| question.contains(term)) =>
+                        {
+                            serde_json::json!({"tool": "handoff"})
+                        }
+                        _ => serde_json::json!({
+                            "tool": "search_products",
+                            "query": query.strip_prefix("ค้นหา ")
+                                .or_else(|| query.strip_prefix("search ")).unwrap_or(query),
+                        }),
+                    }
+                }
+            };
+            Ok(proposal.to_string())
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct CartView {
+    pub version: i64,
+    pub items: Vec<CartItem>,
+}
+
+impl From<Cart> for CartView {
+    fn from(cart: Cart) -> Self {
+        Self {
+            version: cart.version,
+            items: cart.items,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct QuoteView {
+    pub id: Uuid,
+    pub version: i64,
+    pub items: Vec<QuoteItem>,
+    pub subtotal_minor: i64,
+    pub discount_minor: i64,
+    pub shipping_minor: i64,
+    pub tax_minor: i64,
+    pub tax_policy: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub methods: Vec<String>,
+    pub expires_at: DateTime<Utc>,
+}
+
+impl From<Quote> for QuoteView {
+    fn from(quote: Quote) -> Self {
+        Self {
+            id: quote.quote_id,
+            version: quote.version,
+            items: quote.items,
+            subtotal_minor: quote.subtotal_minor,
+            discount_minor: quote.discount_minor,
+            shipping_minor: quote.shipping_minor,
+            tax_minor: quote.tax_minor,
+            tax_policy: quote.tax_policy,
+            amount_minor: quote.amount_minor,
+            currency: quote.currency,
+            methods: quote.methods,
+            expires_at: quote.expires_at,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum Reply {
+    Ask,
+    Products(Vec<ProductSummary>),
+    Cart(CartView),
+    CartChanged(CartView),
+    ConfirmationRequired(QuoteView),
+    Handoff,
+}
+
+impl Reply {
+    /// Customer-visible text is owned by the host. Model output cannot add URLs,
+    /// payment status, or claims about the transaction.
+    pub fn message(&self, language: Language) -> &'static str {
+        let (thai, english) = match self {
+            Self::Ask => (
+                "คุณกำลังมองหาสินค้าแบบไหน หรือต้องการให้ช่วยตรวจตะกร้าไหมครับ",
+                "What are you looking for? I can also review your cart.",
+            ),
+            Self::Products(items) if items.is_empty() => (
+                "ยังไม่พบสินค้าที่ตรงกับคำค้นครับ ลองระบุสีหรือประเภทสินค้าอีกครั้งได้ไหมครับ",
+                "I didn’t find a match. Could you try a different color or product type?",
+            ),
+            Self::Products(_) => ("นี่คือสินค้าที่พบครับ", "Here are the matching products."),
+            Self::Cart(_) => ("นี่คือตะกร้าปัจจุบันครับ", "Here’s your current cart."),
+            Self::CartChanged(_) => (
+                "ตะกร้ามีการเปลี่ยนแปลง กรุณาตรวจรายการล่าสุดก่อนแก้ไขอีกครั้งครับ",
+                "Your cart has changed. Please review it before making another change.",
+            ),
+            Self::ConfirmationRequired(_) => (
+                "กรุณาตรวจยอดและเลือกวิธีชำระ จากนั้นกดปุ่มยืนยันครับ",
+                "Review the total, choose a payment method, and press Confirm.",
+            ),
+            Self::Handoff => (
+                "ตอนนี้ผู้ช่วยไม่พร้อมให้บริการ กรุณาติดต่อพนักงานเพื่อดำเนินการต่อครับ",
+                "The assistant is unavailable. Please contact our staff to continue.",
+            ),
+        };
+        match language {
+            Language::Thai => thai,
+            Language::English => english,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChatError {
+    #[error("invalid chat configuration")]
+    InvalidPolicy,
+    #[error("chat message is empty or too large")]
+    InvalidMessage,
+    #[error(transparent)]
+    Cart(#[from] CartError),
+    #[error(transparent)]
+    Quote(#[from] QuoteError),
+    #[error("catalog lookup failed")]
+    Catalog(#[from] sqlx::Error),
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+enum Tool {
+    SearchProducts,
+    GetCart,
+    UpdateCart,
+    QuoteCheckout,
+    ShowConfirmation,
+    Ask,
+    Handoff,
+}
+
+impl Tool {
+    fn name(self) -> &'static str {
+        match self {
+            Self::SearchProducts => "search_products",
+            Self::GetCart => "get_cart",
+            Self::UpdateCart => "update_cart",
+            Self::QuoteCheckout => "quote_checkout",
+            Self::ShowConfirmation => "show_confirmation",
+            Self::Ask => "ask",
+            Self::Handoff => "handoff",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
+enum Decision {
+    SearchProducts {
+        query: String,
+    },
+    GetCart {},
+    UpdateCart {
+        variant_id: Uuid,
+        quantity: i32,
+        expected_version: i64,
+    },
+    QuoteCheckout {},
+    ShowConfirmation {},
+    Ask {},
+    Handoff {},
+}
+
+impl Decision {
+    fn tool(&self) -> Tool {
+        match self {
+            Self::SearchProducts { .. } => Tool::SearchProducts,
+            Self::GetCart { .. } => Tool::GetCart,
+            Self::UpdateCart { .. } => Tool::UpdateCart,
+            Self::QuoteCheckout { .. } => Tool::QuoteCheckout,
+            Self::ShowConfirmation { .. } => Tool::ShowConfirmation,
+            Self::Ask { .. } => Tool::Ask,
+            Self::Handoff { .. } => Tool::Handoff,
+        }
+    }
+}
+
+pub struct Chat<'a> {
+    pool: PgPool,
+    system_prompt: &'a str,
+    tools: BTreeMap<Tool, Value>,
+    quote_ttl_minutes: i32,
+}
+
+impl<'a> Chat<'a> {
+    /// The host loads the versioned prompt and tool-policy files from its deployment.
+    pub fn new(
+        pool: PgPool,
+        system_prompt: &'a str,
+        tool_policies: &str,
+        quote_ttl_minutes: i32,
+    ) -> Result<Self, ChatError> {
+        let tools: BTreeMap<Tool, Value> =
+            serde_json::from_str(tool_policies).map_err(|_| ChatError::InvalidPolicy)?;
+        if system_prompt.trim().is_empty()
+            || quote_ttl_minutes <= 0
+            || tools.is_empty()
+            || tools.iter().any(|(tool, schema)| {
+                schema["properties"]["tool"]["const"].as_str() != Some(tool.name())
+                    || schema["additionalProperties"].as_bool() != Some(false)
+            })
+        {
+            return Err(ChatError::InvalidPolicy);
+        }
+        Ok(Self {
+            pool,
+            system_prompt,
+            tools,
+            quote_ttl_minutes,
+        })
+    }
+
+    pub async fn run_turn(
+        &self,
+        principal: &Principal<'_>,
+        turn: Turn<'_>,
+        route: Route<'_>,
+    ) -> Result<Reply, ChatError> {
+        let message = turn.message.trim();
+        if message.is_empty() || message.len() > MAX_MESSAGE_BYTES {
+            return Err(ChatError::InvalidMessage);
+        }
+        let cart = cart::get_cart(&self.pool, principal, turn.cart_id).await?;
+        if matches!(turn.intent, CustomerIntent::Conversation)
+            && matches!(
+                message
+                    .to_ascii_lowercase()
+                    .trim_end_matches(['.', '!', '。']),
+                "ยืนยัน" | "ยืนยันการสั่งซื้อ" | "confirm" | "confirm checkout"
+            )
+        {
+            return self.confirmation_reply(principal, &turn).await;
+        }
+
+        let allowed_intent = match turn.intent {
+            CustomerIntent::Conversation => AllowedIntent::Conversation,
+            CustomerIntent::SetQuantity(change)
+                if change.expected_version == cart.version && change.quantity >= 0 =>
+            {
+                AllowedIntent::SetQuantity(change)
+            }
+            CustomerIntent::SetQuantity(_) => return Ok(Reply::CartChanged(cart.into())),
+            CustomerIntent::RequestQuote { cart_version, .. } if cart_version == cart.version => {
+                AllowedIntent::RequestQuote
+            }
+            CustomerIntent::RequestQuote { .. } => return Ok(Reply::CartChanged(cart.into())),
+        };
+        let can_confirm = self.current_quote(principal, &turn).await?.is_some();
+        let context = Context {
+            language: turn.language,
+            channel: &cart.channel,
+            message,
+            cart_version: cart.version,
+            line_count: cart.items.len(),
+            can_confirm,
+            intent: allowed_intent,
+        };
+        let schemas: Vec<_> = self
+            .tools
+            .iter()
+            .filter(|(tool, _)| match tool {
+                Tool::UpdateCart => matches!(allowed_intent, AllowedIntent::SetQuantity(_)),
+                Tool::QuoteCheckout => allowed_intent == AllowedIntent::RequestQuote,
+                Tool::ShowConfirmation => can_confirm,
+                _ => true,
+            })
+            .map(|(tool, schema)| (tool.name(), schema))
+            .collect();
+
+        let mut tried = HashSet::new();
+        let attempts = if route.automatic_fallback {
+            route.agents.len()
+        } else {
+            1
+        };
+        for agent in route.agents.iter().take(attempts) {
+            if agent.subscription != SubscriptionState::Ready || !tried.insert(agent.id) {
+                continue;
+            }
+            let input = ModelInput {
+                system_prompt: self.system_prompt,
+                context,
+                tool_schemas: &schemas,
+            };
+            let Ok(Ok(proposal)) =
+                tokio::time::timeout(PROPOSAL_TIMEOUT, agent.provider.propose(input)).await
+            else {
+                continue;
+            };
+            if proposal.len() <= MAX_PROPOSAL_BYTES
+                && let Ok(decision) = serde_json::from_str::<Decision>(&proposal)
+                && schemas
+                    .iter()
+                    .any(|(name, _)| *name == decision.tool().name())
+            {
+                // Only the selected proposal can reach database tools. Failures here
+                // are returned to the host without rerunning the model or replaying writes.
+                return self.execute(principal, &turn, decision).await;
+            }
+            return self.confirmation_reply(principal, &turn).await;
+        }
+        Ok(Reply::Handoff)
+    }
+
+    async fn current_quote(
+        &self,
+        principal: &Principal<'_>,
+        turn: &Turn<'_>,
+    ) -> Result<Option<Quote>, ChatError> {
+        let Some(id) = turn.quote_id else {
+            return Ok(None);
+        };
+        match quote::get_quote(&self.pool, principal, id).await {
+            Ok(quote) if quote.cart_id == turn.cart_id => Ok(Some(quote)),
+            Ok(_) | Err(QuoteError::NotFound | QuoteError::Expired | QuoteError::Invalidated) => {
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn confirmation_reply(
+        &self,
+        principal: &Principal<'_>,
+        turn: &Turn<'_>,
+    ) -> Result<Reply, ChatError> {
+        Ok(match self.current_quote(principal, turn).await? {
+            Some(quote) => Reply::ConfirmationRequired(quote.into()),
+            None => Reply::Ask,
+        })
+    }
+
+    async fn execute(
+        &self,
+        principal: &Principal<'_>,
+        turn: &Turn<'_>,
+        decision: Decision,
+    ) -> Result<Reply, ChatError> {
+        match (decision, turn.intent) {
+            (Decision::SearchProducts { query }, _) => {
+                let query = query.trim();
+                if query.is_empty() || query.chars().count() > 120 {
+                    return Ok(Reply::Ask);
+                }
+                let mut products = cart::search_products(&self.pool, query).await?;
+                products.truncate(3);
+                Ok(Reply::Products(products))
+            }
+            (Decision::GetCart {}, _) => {
+                let cart = cart::get_cart(&self.pool, principal, turn.cart_id).await?;
+                Ok(Reply::Cart(cart.into()))
+            }
+            (
+                Decision::UpdateCart {
+                    variant_id,
+                    quantity,
+                    expected_version,
+                },
+                CustomerIntent::SetQuantity(change),
+            ) if change
+                == (CartChange {
+                    variant_id,
+                    quantity,
+                    expected_version,
+                }) =>
+            {
+                match cart::update_cart_item(
+                    &self.pool,
+                    principal,
+                    turn.cart_id,
+                    change.variant_id,
+                    change.quantity,
+                    change.expected_version,
+                )
+                .await
+                {
+                    Ok(_) => Ok(Reply::Cart(
+                        cart::get_cart(&self.pool, principal, turn.cart_id)
+                            .await?
+                            .into(),
+                    )),
+                    Err(CartError::VersionConflict | CartError::Closed) => Ok(Reply::CartChanged(
+                        cart::get_cart(&self.pool, principal, turn.cart_id)
+                            .await?
+                            .into(),
+                    )),
+                    Err(error) => Err(error.into()),
+                }
+            }
+            (
+                Decision::QuoteCheckout {},
+                CustomerIntent::RequestQuote {
+                    address_id,
+                    shipping_option,
+                    coupon,
+                    cart_version,
+                },
+            ) => {
+                let quote = quote::create_quote(
+                    &self.pool,
+                    principal,
+                    QuoteRequest {
+                        cart_id: turn.cart_id,
+                        cart_version,
+                        address_id,
+                        shipping_option,
+                        coupon,
+                    },
+                    self.quote_ttl_minutes,
+                )
+                .await?;
+                Ok(Reply::ConfirmationRequired(quote.into()))
+            }
+            (Decision::ShowConfirmation {}, _) => self.confirmation_reply(principal, turn).await,
+            (Decision::Handoff {}, _) => Ok(Reply::Handoff),
+            _ => Ok(Reply::Ask),
+        }
+    }
+}

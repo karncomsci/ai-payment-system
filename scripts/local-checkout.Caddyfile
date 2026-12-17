@@ -1,0 +1,16 @@
+{
+    auto_https disable_redirects
+}
+
+:80 {
+    @readiness path /api/health/ready /api/health/live
+    route {
+        reverse_proxy @readiness web:3000
+        redir {$MOCK_WEB_ORIGIN}{uri} 308
+    }
+}
+
+https://localhost {
+    tls internal
+    reverse_proxy web:3000
+}

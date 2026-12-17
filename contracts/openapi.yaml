@@ -19,7 +19,10 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              properties: {}
+              properties:
+                resume:
+                  type: boolean
+                  description: Reuse a valid session and return its CSRF token without rotating the cookie.
               required: []
       responses:
         '201':
@@ -65,6 +68,10 @@ paths:
                     name:
                       type: string
                       minLength: 1
+                    name_en:
+                      type: string
+                    category:
+                      type: string
                     variants:
                       type: array
                       items:
@@ -74,6 +81,16 @@ paths:
                           variant_id:
                             type: string
                             minLength: 1
+                          sku:
+                            type: string
+                          image_key:
+                            type: string
+                          color_th:
+                            type: string
+                          color_en:
+                            type: string
+                          size:
+                            type: string
                           price_minor:
                             type: integer
                             minimum: 0
@@ -82,11 +99,18 @@ paths:
                             minimum: 0
                         required:
                         - variant_id
+                        - sku
+                        - image_key
+                        - color_th
+                        - color_en
+                        - size
                         - price_minor
                         - available
                   required:
                   - product_id
                   - name
+                  - name_en
+                  - category
                   - variants
         default:
           description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
@@ -118,9 +142,13 @@ paths:
                     text:
                       type: string
                       minLength: 1
+                    role:
+                      type: string
+                      enum: [USER, ASSISTANT]
                   required:
                   - message_id
                   - text
+                  - role
         default:
           description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
             5xx unavailable
@@ -148,6 +176,9 @@ paths:
                 text:
                   type: string
                   minLength: 1
+                language:
+                  type: string
+                  enum: [th, en]
               required:
               - client_message_id
               - text
@@ -479,6 +510,8 @@ paths:
                   enum:
                   - LINK
                   - PROMPTPAY_QR
+                  - STRIPE
+                  - STRIPE_PROMPTPAY
               required:
               - quote_id
               - quote_version
@@ -583,6 +616,8 @@ paths:
                   enum:
                   - LINK
                   - PROMPTPAY_QR
+                  - STRIPE
+                  - STRIPE_PROMPTPAY
               required:
               - payment_attempt_id
               - method
@@ -693,6 +728,134 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /orders/{order_id}/stripe-checkout:
+    post:
+      operationId: openStripeOrderCheckout
+      summary: Open the current Stripe test Session for an owned confirmed order
+      security:
+      - session: []
+      parameters:
+      - name: order_id
+        in: path
+        required: true
+        schema: {type: string, format: uuid}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      responses:
+        '200':
+          description: Test-mode Stripe client secret and publishable key for the current attempt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_secret, publishable_key]
+                properties:
+                  client_secret: {type: string}
+                  publishable_key: {type: string}
+        '401':
+          description: No authenticated website session
+        '403':
+          description: Invalid origin or CSRF token
+        '404':
+          description: Order not owned by the session or Stripe Session no longer payable
+        '503':
+          description: Stripe test configuration or provider unavailable
+  /stripe/webhook:
+    post:
+      operationId: receiveStripeTestWebhook
+      summary: Verify the Stripe signature over the raw body and queue order reconciliation
+      parameters:
+      - name: Stripe-Signature
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '204':
+          description: Verified event accepted or ignored
+        '400':
+          description: Invalid signature, event or reference
+        '404':
+          description: Webhook signing secret is not configured
+  /stripe/checkout-sessions:
+    post:
+      operationId: createStripeTestCheckoutSession
+      summary: Create or reuse the owned Stripe test Checkout Form session
+      description: Uses a server-configured test Price and has no effects on storefront orders.
+      security:
+      - session: []
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Credentials scoped to mounting the Stripe test form
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_secret, publishable_key]
+                properties:
+                  client_secret:
+                    type: string
+                  publishable_key:
+                    type: string
+        '401':
+          description: No authenticated website session
+        '403':
+          description: Origin or CSRF validation failed
+        '404':
+          description: Test integration disabled
+        '503':
+          description: Test configuration or Stripe unavailable
+  /stripe/checkout-sessions/{id}:
+    get:
+      operationId: readStripeTestCheckoutSession
+      summary: Read verified Stripe test checkout status for the website session owner
+      security:
+      - session: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Status retrieved from Stripe
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, payment_status]
+                properties:
+                  status:
+                    type: string
+                    enum: [open, complete, expired]
+                  payment_status:
+                    type: string
+                    enum: [paid, unpaid, no_payment_required]
+                  order_id:
+                    type: [string, 'null']
+                    format: uuid
+                  order_status:
+                    type: [string, 'null']
+                    enum: [PENDING_PAYMENT, PAID, CANCELLED, REVIEW_REQUIRED, null]
+        '401':
+          description: No authenticated website session
+        '404':
+          description: Unknown or unowned session, or integration disabled
+        '503':
+          description: Test configuration or Stripe unavailable
 components:
   securitySchemes:
     session:
@@ -832,6 +995,8 @@ components:
           enum:
           - LINK
           - PROMPTPAY_QR
+          - STRIPE
+          - STRIPE_PROMPTPAY
         action_ref:
           type: string
           minLength: 1
@@ -884,10 +1049,13 @@ components:
           enum:
           - LINK
           - PROMPTPAY_QR
+          - STRIPE
+          - STRIPE_PROMPTPAY
         mode:
           type: string
           enum:
           - mock
+          - stripe_test
         status:
           type: string
           enum:
@@ -919,6 +1087,12 @@ components:
         verified_at:
           type: string
           format: date-time
+        switch_to:
+          type: string
+          enum: [STRIPE, STRIPE_PROMPTPAY]
+        switch_until:
+          type: string
+          format: date-time
       required:
       - order_id
       - payment_attempt_id
@@ -938,6 +1112,14 @@ components:
           method: {const: PROMPTPAY_QR}
         required: [qr_ref]
         not: {required: [checkout_url]}
+      - properties:
+          status: {const: PENDING}
+          method: {enum: [STRIPE, STRIPE_PROMPTPAY]}
+          mode: {const: stripe_test}
+        not:
+          anyOf:
+          - required: [checkout_url]
+          - required: [qr_ref]
       - properties:
           status: {not: {const: PENDING}}
         not:

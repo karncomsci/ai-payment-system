@@ -76,8 +76,12 @@ impl<'a> Session<'a> {
 }
 
 impl Principal<'_> {
+    pub(crate) fn active_scope(&self, now: SystemTime) -> Option<SessionScope<'_>> {
+        (now < self.expires_at).then_some(self.scope)
+    }
+
     pub fn can_access(&self, resource: SessionScope<'_>, now: SystemTime) -> bool {
-        now < self.expires_at && self.scope == resource
+        self.active_scope(now) == Some(resource)
     }
 }
 
