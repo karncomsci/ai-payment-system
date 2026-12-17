@@ -14,7 +14,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
 
-    let router = if let Ok(database_url) = env::var("DATABASE_URL") {
+    // Migrations use PostgreSQL session locks, so prefer the direct connection
+    // when the hosting integration also provides a transaction-pooled URL.
+    let router = if let Ok(database_url) =
+        env::var("DATABASE_URL_UNPOOLED").or_else(|_| env::var("DATABASE_URL"))
+    {
         let pool = PgPoolOptions::new()
             .max_connections(16)
             .connect(&database_url)
@@ -47,6 +51,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if let Ok(secure) = env::var("SESSION_COOKIE_SECURE") {
             config.secure_cookies = secure.eq_ignore_ascii_case("true");
         }
+        if let Some(secret) = env::var("APP_CSRF_SECRET")
+            .ok()
+            .filter(|secret| !secret.is_empty())
+        {
+            if secret.len() < 32 {
+                return Err("APP_CSRF_SECRET must be at least 32 bytes".into());
+            }
+            config.csrf_key = Some(api::session::sha256_bytes(secret.as_bytes()));
+        }
+        config.line_routes_enabled = env::var("LINE_ROUTES_ENABLED").as_deref() != Ok("false");
         config.mock_quota_exhausted =
             env::var("MOCK_PRIMARY_QUOTA_EXHAUSTED").as_deref() == Ok("true");
         if guard.line_mode() == LineMode::Real {

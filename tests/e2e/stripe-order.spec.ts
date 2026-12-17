@@ -142,7 +142,7 @@ test("changes a Stripe card order to PromptPay after retiring its original Sessi
     return sessionId;
   }
   async function lookupStripe(sessionId: string) {
-    const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${sessionId}`, {
+    const response = await fetch(`https://api.stripe.com/v1/checkout/sessions/${sessionId}?expand%5B%5D=payment_intent`, {
       headers: { Authorization: `Bearer ${secret}`, "Stripe-Version": "2026-03-25.dahlia" },
       signal: AbortSignal.timeout(15_000),
     });
@@ -171,4 +171,34 @@ test("changes a Stripe card order to PromptPay after retiring its original Sessi
   expect(secondPayment.amount_minor).toBe(firstPayment.amount_minor);
   expect(secondPayment.expires_at).toBe(firstPayment.expires_at);
   expect(await available()).toBe(before - 1);
+
+  if (process.env.STRIPE_PROMPTPAY_PAY_E2E === "true") {
+    await (await stripeField(page, "Email")).fill("promptpay-test@example.com");
+    await (await stripeField(page, "Pay", "button")).click();
+    let testPaymentUrl: URL | undefined;
+    await expect.poll(async () => {
+      const checkout = await lookupStripe(secondSession);
+      const intent = checkout.payment_intent;
+      const value = intent?.next_action?.promptpay_display_qr_code?.data;
+      if (intent?.livemode !== false || typeof value !== "string" || !URL.canParse(value)) return false;
+      const url = new URL(value);
+      if (url.protocol !== "https:" || !url.hostname.endsWith(".stripe.com")) return false;
+      testPaymentUrl = url;
+      return true;
+    }, { timeout: 25_000 }).toBe(true);
+
+    const simulator = await page.context().newPage();
+    try {
+      await simulator.goto(testPaymentUrl!.href);
+      await simulator.getByRole("button", { name: /authorize|succeed payment/i }).click();
+      await expect.poll(async () => (await (await page.request.get(`/api/v1/orders/${id}`)).json()).status,
+        { timeout: 30_000 }).toBe("PAID");
+      const paid = await (await page.request.get(paymentPath)).json();
+      expect(paid.status).toBe("SUCCEEDED");
+      expect(paid.amount_minor).toBe(firstPayment.amount_minor);
+      expect(await available()).toBe(before - 1);
+    } finally {
+      await simulator.close();
+    }
+  }
 });

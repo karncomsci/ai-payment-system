@@ -23,7 +23,8 @@ worker รายงาน `operations_attention` เมื่อมีการ�
 
 ## Deploy เว็บเดโมบน Vercel
 
-- ใช้ Vercel Hobby สำหรับเว็บเดโมใน Mock Mode ตั้ง Root Directory ของโปรเจกต์เป็น `apps/web` และเลือก Next.js
-- ตั้ง `API_ORIGIN` ฝั่ง Server ใน Vercel ให้ชี้ไปที่ Rust API ผ่าน HTTPS พร้อมรัน worker, MCP และ PostgreSQL ในสภาพแวดล้อมเดียวกันกับ API เพื่อให้สร้างและติดตามคำสั่งซื้อได้
-- ตั้ง `WEB_ALLOWED_ORIGIN` และ `MOCK_CHECKOUT_ORIGIN` ฝั่ง Rust เป็น HTTPS origin ของเว็บเดโม เปิด `SESSION_COOKIE_SECURE=true` และคง `PAYMENT_MODE=mock` กับ `PAYMENT_LIVE_ENABLED=false`
-- ตรวจ `/api/health/ready` จาก URL ของ Vercel แล้วทดสอบเปิดหน้าร้านและชำระผ่าน Mock Mode ก่อนใช้ลิงก์เดโม
+- ใช้ Vercel Hobby และ Neon Free สำหรับเดโม ตั้ง Root Directory เป็นราก repository ให้ `vercel.json` ส่งหน้าเว็บไปที่ Next.js และเส้นทาง `/api` ไปที่ Rust container โดย worker และ MCP ทำงานใน daemon
+- เชื่อมฐาน Neon แยกกับโปรเจกต์ ตั้ง `WEB_ALLOWED_ORIGIN` และ `MOCK_CHECKOUT_ORIGIN` เป็น HTTPS origin จริงของเว็บ และสร้าง `APP_CSRF_SECRET` แบบสุ่มให้ API ทุก instance ใช้ค่าเดียวกัน
+- ตั้ง `SESSION_COOKIE_SECURE=true`, `SEED_MOCK_CATALOG=true`, `LINE_ROUTES_ENABLED=false`, `PAYMENT_MODE=mock` และ `PAYMENT_LIVE_ENABLED=false` สำหรับเดโม
+- Vercel เริ่ม daemon เฉพาะ deployment ในสภาพแวดล้อม Production ส่วนชื่อสภาพแวดล้อมนี้หมายถึงเว็บเดโมบน Vercel การจ่ายเงินอยู่ใน Mock Mode ตรวจ `/api/health/ready` และทั้งสองวิธีจ่ายจำลองหลัง deploy
+- Hobby หยุด daemon เมื่อใช้โควตารายเดือนครบ เว็บเดโมตั้ง worker หนึ่ง instance ขนาด 1 GiB [โควตา Vercel Daemons](https://vercel.com/docs/daemons/limits)

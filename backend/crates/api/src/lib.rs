@@ -48,12 +48,14 @@ impl LineConfig {
 }
 
 /// Server-side origin and cookie policy for the HTTP API.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ApiConfig {
     pub allowed_origin: String,
     pub checkout_origin: String,
     pub secure_cookies: bool,
     pub mock_quota_exhausted: bool,
+    pub csrf_key: Option<[u8; 32]>,
+    pub line_routes_enabled: bool,
     pub line: LineConfig,
 }
 
@@ -64,6 +66,8 @@ impl ApiConfig {
             checkout_origin: "https://mock-shop.example.invalid".into(),
             secure_cookies: false,
             mock_quota_exhausted: false,
+            csrf_key: None,
+            line_routes_enabled: true,
             line: LineConfig::mock_default(),
         }
     }
@@ -80,15 +84,20 @@ pub fn app_with_mailer(pool: PgPool, config: ApiConfig, mailer: MockReceiptMaile
 }
 
 fn app_with_state(state: AppState) -> Router {
-    health::routes()
+    let routes = health::routes()
         .merge(admin::routes(state.clone()))
         .merge(handoff::customer_routes(state.clone()))
         .merge(web::routes(state.clone()))
         .merge(stripe_checkout::routes(state.clone()))
         .merge(stripe_order::routes(state.clone()))
         .merge(method_change::routes(state.clone()))
-        .merge(receipt::routes(state.clone()))
-        .merge(line_webhook::routes(state.clone()))
-        .merge(line_form::routes(state.clone()))
-        .merge(line_checkout::routes(state))
+        .merge(receipt::routes(state.clone()));
+    if state.config.line_routes_enabled {
+        routes
+            .merge(line_webhook::routes(state.clone()))
+            .merge(line_form::routes(state.clone()))
+            .merge(line_checkout::routes(state))
+    } else {
+        routes
+    }
 }

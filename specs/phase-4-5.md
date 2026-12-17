@@ -23,3 +23,4 @@
 - [x] P5-03 ใช้ worker หลัง commit สร้าง Stripe Session จาก order snapshot และเก็บ provider IDs บน attempt เพิ่ม webhook และ inquiry ที่ตรวจหลักฐานและส่งเข้า settlement เดิม ตรวจผลซ้ำ ยอดผิด timeout ผลล่าช้า และหมดอายุ เปลี่ยนวิธีจ่ายได้เมื่อพิสูจน์ว่ารายการเดิมใช้ต่อไม่ได้
   - Playwright กับ Stripe Test Mode และฐานข้อมูลแยกผ่าน 3 กรณี ชำระด้วยบัตรและตัดสต็อกครั้งเดียว คืนสต็อกเมื่อ Stripe ยืนยันหมดอายุ และเปลี่ยนจากบัตรไป PromptPay บนออเดอร์เดิมโดยคงยอดและเวลาหมดอายุไว้ จำกัดการเปลี่ยนเมื่อเหลือเวลาจองเกิน 31 นาทีจาก 35 นาที [วิธีทดสอบ](../STRIPE_INTEGRATION_TODO.md)
 - [ ] P5-04 ตรวจ PromptPay และวิธีจ่ายที่บัญชี Stripe รองรับ ออกแบบอายุ session ให้สอดคล้องกับ reservation รวม audit, reconciliation, PDPA และ rollback ขออนุมัติ Live จากเจ้าของก่อนเปิดจริง
+  - จ่ายผ่านหน้า Stripe-hosted PromptPay ใน Test Mode สำเร็จหลังเปลี่ยนจากบัตร ออเดอร์เป็น `PAID` มี settlement 1 รายการและตัดสต็อก 1 ชิ้น รอตรวจและอนุมัติการเปิด Live แยกต่างหาก

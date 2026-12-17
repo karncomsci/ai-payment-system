@@ -43,8 +43,11 @@ impl AppState {
     }
 
     pub fn with_mailer(pool: PgPool, config: ApiConfig, mailer: MockReceiptMailer) -> Self {
-        let mut csrf_salt = [0u8; 32];
-        rand::thread_rng().fill_bytes(&mut csrf_salt);
+        let csrf_salt = config.csrf_key.unwrap_or_else(|| {
+            let mut key = [0u8; 32];
+            rand::thread_rng().fill_bytes(&mut key);
+            key
+        });
         let chat = Chat::new(
             pool.clone(),
             include_str!("../../../../prompts/sales-agent.system.md"),
