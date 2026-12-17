@@ -10,8 +10,7 @@ export default async function StripeReturnPage({ searchParams }: {
   return (
     <main className="checkout-page">
       <section className="panel checkout-panel">
-        <span className="test-tag">TEST · ไม่ใช่เงินจริง</span>
-        <h1>สถานะรายการทดสอบ Stripe</h1>
+        <h1>สถานะการชำระเงิน Stripe</h1>
         <ReturnStatus id={id} />
         <Link className="primary-button" href="/">กลับหน้าร้าน</Link>
       </section>

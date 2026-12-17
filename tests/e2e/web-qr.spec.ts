@@ -57,12 +57,11 @@ test.beforeEach(() => {
 });
 
 test.describe("US2 · Website PromptPay QR (Q1–Q4, W2, FR-007, FR-009)", () => {
-  test("selects QR without creating anything, shows only the TEST QR after confirm, and settles exactly once", async ({
+  test("selects QR without creating anything, shows the QR after confirm, and settles exactly once", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 360, height: 800 });
     await openStorefront(page);
-    await expect(page.getByTestId("mock-banner")).toContainText(/TEST/);
 
     // Q1: search, stock, cart edit 1 -> 2, Bangkok address, 215 THB quote.
     await addBlackTeeTwice(page);
@@ -114,10 +113,10 @@ test.describe("US2 · Website PromptPay QR (Q1–Q4, W2, FR-007, FR-009)", () =>
 
     const qrCard = page.getByTestId("promptpay-card");
     await expect(qrCard).toBeVisible({ timeout: 15_000 });
-    await expect(qrCard).toContainText(/TEST/);
+    await expect(qrCard).toContainText("PromptPay QR");
     await expect(qrCard).toContainText(/ไม่ใช่ QR สำหรับโอนเงินจริง|not a real transfer QR/i);
     await expect(page.getByTestId("promptpay-qr")).toBeVisible();
-    await expect(page.getByTestId("promptpay-ref")).toContainText(/^TEST-PROMPTPAY-/);
+    await expect(page.getByTestId("promptpay-ref")).toContainText(/^PROMPTPAY-/);
     await expect(page.getByTestId("promptpay-order-ref")).toContainText(orderId);
     await expect(page.getByTestId("promptpay-amount")).toContainText("215");
     await expect(page.getByTestId("promptpay-expiry")).toBeVisible();

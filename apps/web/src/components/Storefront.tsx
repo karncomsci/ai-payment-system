@@ -26,7 +26,7 @@ const labels = {
     chatHint: "ถามเรื่องสินค้า สี หรือไซซ์", send: "ส่ง", retry: "ลองใหม่", loading: "กำลังโหลดร้านค้า",
     noMatches: "ไม่พบสินค้าที่ตรงกับคำค้น", error: "ทำรายการไม่สำเร็จ กรุณาลองใหม่",
     conflict: "ตะกร้ามีการเปลี่ยนแปลง กรุณาตรวจจำนวนล่าสุด", outOfStock: "สต็อกไม่พอสำหรับจำนวนที่เลือก",
-    addressError: "ที่อยู่นอกพื้นที่จัดส่งในร้านทดสอบ", quoteExpired: "ใบเสนอราคาหมดอายุ กรุณาขอใบเสนอราคาใหม่",
+    addressError: "ที่อยู่นอกพื้นที่จัดส่ง", quoteExpired: "ใบเสนอราคาหมดอายุ กรุณาขอใบเสนอราคาใหม่",
     down: "ลดจำนวน", up: "เพิ่มจำนวน", close: "กลับไปเลือกสินค้า",
   },
   en: {
@@ -40,7 +40,7 @@ const labels = {
     chatHint: "Ask about a product, color or size", send: "Send", retry: "Try again", loading: "Loading the shop",
     noMatches: "No matching products", error: "Something went wrong. Please try again.",
     conflict: "Your cart changed. Please review the latest quantities.", outOfStock: "Not enough stock for that quantity",
-    addressError: "This address is outside the test store’s delivery area", quoteExpired: "The quote expired. Please request a new one.",
+    addressError: "This address is outside the delivery area", quoteExpired: "The quote expired. Please request a new one.",
     down: "Decrease quantity", up: "Increase quantity", close: "Continue shopping",
   },
 };
@@ -421,7 +421,6 @@ export function Storefront() {
             <a href="#basket">{L.cart} <span className="nav-count">{pieces}</span></a>
           </nav>
           <div className="shop-options">
-            <span className="test-tag" data-testid="mock-banner">TEST</span>
             <select aria-label="ภาษา / Language" value={language} onChange={(event) => setLanguage(event.target.value === "en" ? "en" : "th")}>
               <option value="th">ไทย</option><option value="en">EN</option>
             </select>

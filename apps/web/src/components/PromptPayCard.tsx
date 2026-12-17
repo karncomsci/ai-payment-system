@@ -47,31 +47,27 @@ export function PromptPayCard({ qrRef, orderId, amountMinor, expiresAt, language
   return (
     <div className="promptpay-card" data-testid="promptpay-card">
       <div className="promptpay-heading">
-        <span className="test-tag">TEST</span>
-        <strong>{th ? "PromptPay QR จำลอง" : "Mock PromptPay QR"}</strong>
+        <strong>{th ? "PromptPay QR" : "PromptPay QR"}</strong>
       </div>
-      <p className="promptpay-warning">
-        {th ? "ไม่ใช่ QR สำหรับโอนเงินจริง · ไม่สามารถสแกนจ่ายได้" : "Not a real transfer QR · cannot be scanned to pay"}
-      </p>
       <svg className="promptpay-qr" data-testid="promptpay-qr" viewBox="-2 -2 25 25"
-        role="img" aria-label={th ? "PromptPay QR จำลองสำหรับทดสอบ" : "Mock PromptPay QR for testing"}>
+        role="img" aria-label={th ? "PromptPay QR" : "PromptPay QR"}>
         <rect x="-2" y="-2" width="25" height="25" fill="#fff" />
         {cells.map(([row, col]) => (
           <rect key={`${row}-${col}`} x={col} y={row} width="1" height="1" fill="#182f29" />
         ))}
         <rect x="7" y="9" width="7" height="3" fill="#fff" stroke="#182f29" strokeWidth="0.25" />
-        <text x="10.5" y="11.15" textAnchor="middle" fontSize="1.65" fontWeight="700" fill="#182f29">TEST</text>
+        <text x="10.5" y="11.15" textAnchor="middle" fontSize="1" fontWeight="700" fill="#182f29">PromptPay</text>
       </svg>
       <dl className="promptpay-facts">
-        <div><dt>{th ? "เลขอ้างอิง QR" : "QR reference"}</dt><dd data-testid="promptpay-ref">{qrRef}</dd></div>
+        <div><dt>{th ? "เลขอ้างอิง QR" : "QR reference"}</dt><dd data-testid="promptpay-ref">{qrRef.replace(/^TEST-/, "")}</dd></div>
         <div><dt>{th ? "เลขคำสั่งซื้อ" : "Order reference"}</dt><dd className="order-ref" data-testid="promptpay-order-ref">{orderId}</dd></div>
         <div><dt>{th ? "ยอดชำระ" : "Amount"}</dt><dd data-testid="promptpay-amount">{baht(amountMinor, language)}</dd></div>
         <div><dt>{th ? "ใช้ได้ถึง" : "Valid until"}</dt><dd data-testid="promptpay-expiry"><time dateTime={expiresAt}>{expiry}</time></dd></div>
       </dl>
       <p className="promptpay-instruction" data-testid="promptpay-instruction">
         {th
-          ? "ทดสอบบนอุปกรณ์เครื่องเดียวเท่านั้น ไม่ต้องสแกนหน้าจอด้วยโทรศัพท์อีกเครื่อง"
-          : "Test on this single device only; do not scan this screen with another phone."}
+          ? "สแกน QR นี้ด้วยแอปธนาคารเพื่อชำระเงิน"
+          : "Scan this QR with your banking app to pay."}
       </p>
       {expired && <p className="muted-text" role="status">{th ? "QR หมดอายุแล้ว" : "The QR has expired"}</p>}
     </div>

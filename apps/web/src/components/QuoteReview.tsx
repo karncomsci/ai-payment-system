@@ -2,10 +2,10 @@
 import { baht, type Action, type Language, type Method, type Quote } from "../lib/checkout";
 
 const methods: Array<{ method: Method; th: string; en: string; hintTh: string; hintEn: string }> = [
-  { method: "LINK", th: "Payment Link", en: "Payment Link", hintTh: "เปิดลิงก์ชำระเงินทดสอบ", hintEn: "Open a mock checkout link" },
-  { method: "PROMPTPAY_QR", th: "PromptPay QR", en: "PromptPay QR", hintTh: "แสดง QR จำลองบนเว็บ", hintEn: "Show a mock QR on this page" },
-  { method: "STRIPE", th: "Stripe Checkout", en: "Stripe Checkout", hintTh: "ชำระด้วยบัตรทดสอบของ Stripe", hintEn: "Pay using a Stripe test card" },
-  { method: "STRIPE_PROMPTPAY", th: "Stripe PromptPay", en: "Stripe PromptPay", hintTh: "เปิด QR ทดสอบของ Stripe", hintEn: "Open the Stripe test QR" },
+  { method: "LINK", th: "Payment Link", en: "Payment Link", hintTh: "เปิดลิงก์ชำระเงิน", hintEn: "Open a checkout link" },
+  { method: "PROMPTPAY_QR", th: "PromptPay QR", en: "PromptPay QR", hintTh: "แสดง QR บนหน้านี้", hintEn: "Show a QR on this page" },
+  { method: "STRIPE", th: "Stripe Checkout", en: "Stripe Checkout", hintTh: "ชำระด้วยบัตรผ่าน Stripe", hintEn: "Pay by card via Stripe" },
+  { method: "STRIPE_PROMPTPAY", th: "Stripe PromptPay", en: "Stripe PromptPay", hintTh: "เปิด QR ของ Stripe", hintEn: "Open the Stripe QR" },
 ];
 
 export function QuoteReview({ quote, language, busy, onConfirm }: {

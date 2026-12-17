@@ -7,11 +7,11 @@ test("the return page can recheck a completed Stripe session that is still unpai
   }));
 
   await page.goto("/stripe-checkout/return?session_id=cs_test_delayed");
-  await expect(page.getByRole("status")).toHaveText("Stripe ยังไม่ยืนยันการชำระเงินทดสอบ");
+  await expect(page.getByRole("status")).toHaveText("Stripe ยังไม่ยืนยันการชำระเงิน");
 
   paid = true;
   await page.getByRole("button", { name: "ตรวจสอบสถานะอีกครั้ง" }).click();
-  await expect(page.getByRole("status")).toHaveText("ชำระเงินทดสอบสำเร็จ");
+  await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
 });
 
 test("the return page uses the API result when a Stripe session is inaccessible", async ({ page }) => {
@@ -19,7 +19,7 @@ test("the return page uses the API result when a Stripe session is inaccessible"
     route.fulfill({ status: 404, json: { code: "NOT_FOUND" } }));
 
   await page.goto("/stripe-checkout/return?session_id=cs_test_other_owner&payment_status=paid");
-  await expect(page.getByRole("status")).toHaveText("ตรวจสอบสถานะรายการทดสอบไม่ได้");
+  await expect(page.getByRole("status")).toHaveText("ตรวจสอบสถานะรายการไม่ได้");
 });
 
 test("the Stripe return page waits for store settlement and shows orders under review", async ({ page }) => {
@@ -41,7 +41,7 @@ test("the Stripe return page waits for store settlement and shows orders under r
 
   orderStatus = "PAID";
   await page.getByRole("button", { name: "ตรวจสอบสถานะอีกครั้ง" }).click();
-  await expect(page.getByRole("status")).toHaveText("ชำระเงินทดสอบสำเร็จ");
+  await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
 });
 
 test("Stripe test page mounts the configured form and reports the verified result", async ({ page }) => {
@@ -81,7 +81,7 @@ test("Stripe test page mounts the configured form and reports the verified resul
 
   await page.goto("/stripe-checkout");
   await expect(page.locator('head script[src="https://js.stripe.com/dahlia/stripe.js"]')).toHaveCount(1);
-  await page.getByRole("button", { name: "เปิดแบบฟอร์มทดสอบ" }).click();
+  await page.getByRole("button", { name: "เปิดแบบฟอร์มชำระเงิน" }).click();
   await page.getByRole("button", { name: "pk_test_example expanded #0570de" }).click();
-  await expect(page.getByRole("status")).toHaveText("ชำระเงินทดสอบสำเร็จ");
+  await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
 });

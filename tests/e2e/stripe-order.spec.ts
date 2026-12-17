@@ -37,7 +37,7 @@ async function reserveStripeOrder(page: Page) {
   await page.getByTestId("save-address-and-quote").click();
   await page.getByTestId("confirm-method-STRIPE").click();
   const id = (await page.getByTestId("order-id").textContent())!.trim();
-  await page.getByRole("link", { name: /Stripe Checkout TEST/ }).click();
+  await page.getByRole("link", { name: /Stripe Checkout/ }).click();
   return { id, before, available };
 }
 
@@ -57,7 +57,7 @@ test("Stripe test checkout pays the committed order and consumes stock once", as
   const order = async () => (await page.request.get(`/api/v1/orders/${id}`)).json();
   await expect.poll(async () => (await order()).status, { timeout: 25_000 }).toBe("PAID");
   await page.reload();
-  await expect(page.getByRole("status")).toHaveText("ชำระเงินทดสอบสำเร็จ");
+  await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
   expect((await order()).status).toBe("PAID");
   expect(await available()).toBe(before - 1);
 
@@ -93,7 +93,7 @@ test("Stripe-confirmed expiry releases stock and blocks reopening the old checko
   expect(await available()).toBe(before - 1);
   const checkoutPath = `/api/v1/orders/${id}/stripe-checkout`;
   const opened = page.waitForResponse((response) => new URL(response.url()).pathname === checkoutPath);
-  await page.getByRole("button", { name: "เปิดแบบฟอร์มทดสอบ" }).click();
+  await page.getByRole("button", { name: "เปิดแบบฟอร์มชำระเงิน" }).click();
   const checkout = await opened;
   expect(checkout.ok()).toBe(true);
   const { client_secret: clientSecret } = await checkout.json() as { client_secret: string };
@@ -132,7 +132,7 @@ test("changes a Stripe card order to PromptPay after retiring its original Sessi
   const checkoutPath = `/api/v1/orders/${id}/stripe-checkout`;
   async function openSession() {
     const response = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === checkoutPath);
-    await page.getByRole("button", { name: "เปิดแบบฟอร์มทดสอบ" }).click();
+    await page.getByRole("button", { name: "เปิดแบบฟอร์มชำระเงิน" }).click();
     const result = await response;
     expect(result.status()).toBe(200);
     const body: { client_secret: string } = await result.json();
@@ -160,7 +160,7 @@ test("changes a Stripe card order to PromptPay after retiring its original Sessi
   expect((await (await page.request.get(paymentPath)).json()).status).toBe("CANCELLED");
   await expect(page.getByTestId("order-id")).toHaveText(id);
   await page.getByTestId("confirm-change-method").click();
-  await page.getByRole("link", { name: /Stripe Checkout TEST/ }).click();
+  await page.getByRole("link", { name: /Stripe Checkout/ }).click();
   const secondSession = await openSession();
   expect(secondSession === firstSession).toBe(false);
   expect((await lookupStripe(secondSession)).payment_method_types).toEqual(["promptpay"]);

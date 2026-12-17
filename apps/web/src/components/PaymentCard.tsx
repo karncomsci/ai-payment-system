@@ -46,7 +46,6 @@ export function PaymentCard({ order, payment, change, language, origin, now, bus
     : "";
   return (
     <section className="quote-review" aria-labelledby="order-heading">
-      <p className="test-tag">TEST</p>
       <h3 id="order-heading">{th ? "คำสั่งซื้อของคุณ" : "Your order"}</h3>
       <p className="order-ref" data-testid="order-id">{order.order_id}</p>
       <p data-testid="order-status" role="status">{status}</p>
@@ -94,7 +93,7 @@ export function PaymentCard({ order, payment, change, language, origin, now, bus
 
       {!change && href && (
         <a className="primary-button" href={href} data-testid="payment-checkout-link">
-          {th ? "เปิดหน้าชำระเงิน TEST" : "Open TEST checkout"}
+          {th ? "เปิดหน้าชำระเงิน" : "Open checkout"}
         </a>
       )}
 
@@ -105,7 +104,7 @@ export function PaymentCard({ order, payment, change, language, origin, now, bus
 
       {!change && stripeReady && (
         <Link className="primary-button" href={`/stripe-checkout?order=${encodeURIComponent(order.order_id)}`}>
-          {th ? "เปิด Stripe Checkout TEST" : "Open Stripe Checkout TEST"}
+          {th ? "เปิด Stripe Checkout" : "Open Stripe Checkout"}
         </Link>
       )}
 
