@@ -16,6 +16,8 @@ env:
 jobs:
   mock-stack:
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://commerce_test:local-test-only@127.0.0.1:5433/commerce_test
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,11 +37,11 @@ jobs:
             exit 1
           fi
           docker compose --profile test up --wait --wait-timeout 60 test-db
-          docker compose --profile test exec -T test-db psql -U commerce_test -d commerce_test -tAc 'SELECT current_database()' | grep -qx commerce_test
+          postgres_image="$(docker compose --profile test config --images test-db)"
+          docker run --rm --network host -e PGCONNECT_TIMEOUT=5 "$postgres_image" \
+            psql "$DATABASE_URL" -tAc 'SELECT current_database()' | grep -qx commerce_test
       - name: Rust checks
         working-directory: backend
-        env:
-          DATABASE_URL: postgresql://commerce_test:local-test-only@127.0.0.1:5433/commerce_test
         run: |
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --locked -- -D warnings

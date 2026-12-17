@@ -135,4 +135,4 @@ volumes:
 
 networks:
   test-net:
-    internal: true
+    driver: bridge
