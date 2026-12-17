@@ -43,7 +43,7 @@ async fn open_order_checkout(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    let stripe = Stripe::test(&state.config.allowed_origin)
+    let stripe = Stripe::for_orders(&state.config.allowed_origin)
         .ok_or_else(crate::stripe_checkout::unavailable)?;
     let session = authenticate_web_mutation(&state, &headers).await?;
     let (provider_ref, merchant_ref, amount_minor): (String, String, i64) = sqlx::query_as(
@@ -124,7 +124,7 @@ async fn webhook(
     let secret = env::var("STRIPE_WEBHOOK_SECRET")
         .ok()
         .filter(|key| identifier(key, "whsec_"))
-        .filter(|_| Stripe::test(&state.config.allowed_origin).is_some())
+        .filter(|_| Stripe::for_orders(&state.config.allowed_origin).is_some())
         .ok_or_else(|| ApiError::not_found("Stripe webhook is disabled"))?;
     let signature = headers
         .get("Stripe-Signature")

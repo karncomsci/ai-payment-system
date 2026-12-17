@@ -4,11 +4,7 @@
 //! enabled Admin account mapped by a verified Google email can receive an Admin
 //! session. Google client secrets stay in server environment variables.
 
-use std::{
-    env,
-    io::Write,
-    process::{Command, Stdio},
-};
+use std::env;
 
 use axum::{
     Router,
@@ -419,9 +415,9 @@ async fn fetch_google_email(config: GoogleOAuthConfig, code: String) -> Result<S
              header = \"Content-Type: application/x-www-form-urlencoded\"\n\
              header = \"Accept: application/json\"\n\
              data-raw = \"{}\"\n",
-            escape_curl_cfg(&form)
+            infrastructure::curl::escape_config(&form)
         );
-        let token_json = curl_json(&token_config)?;
+        let token_json = infrastructure::curl::run(&token_config, 15).map_err(|_| ())?;
         let token: TokenResponse = serde_json::from_slice(&token_json).map_err(|_| ())?;
         if token.access_token.is_empty()
             || token.access_token.len() > 4096
@@ -435,9 +431,9 @@ async fn fetch_google_email(config: GoogleOAuthConfig, code: String) -> Result<S
         let userinfo_config = format!(
             "url = \"{GOOGLE_USERINFO_URL}\"\nheader = \"Authorization: Bearer {}\"\n\
              header = \"Accept: application/json\"\n",
-            token.access_token
+            infrastructure::curl::escape_config(&token.access_token)
         );
-        let userinfo_json = curl_json(&userinfo_config)?;
+        let userinfo_json = infrastructure::curl::run(&userinfo_config, 15).map_err(|_| ())?;
         let userinfo: UserInfo = serde_json::from_slice(&userinfo_json).map_err(|_| ())?;
         if userinfo.sub.trim().is_empty() || userinfo.email_verified != Some(true) {
             return Err(());
@@ -447,51 +443,6 @@ async fn fetch_google_email(config: GoogleOAuthConfig, code: String) -> Result<S
     })
     .await
     .map_err(|_| ())?
-}
-
-fn curl_json(config: &str) -> Result<Vec<u8>, ()> {
-    let mut child = Command::new("curl")
-        .args([
-            "--disable",
-            "--config",
-            "-",
-            "--proto",
-            "=https",
-            "--silent",
-            "--fail",
-            "--max-time",
-            "15",
-            "--max-filesize",
-            "262144",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| ())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(config.as_bytes()).map_err(|_| ())?;
-    }
-    let output = child.wait_with_output().map_err(|_| ())?;
-    if !output.status.success() {
-        return Err(());
-    }
-    Ok(output.stdout)
-}
-
-fn escape_curl_cfg(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for ch in raw.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

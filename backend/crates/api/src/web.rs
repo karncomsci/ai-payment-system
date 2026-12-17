@@ -32,13 +32,18 @@ use crate::{
     events::{append_event, append_session_event, sse_events},
     session::{
         ApiError, AppState, AuthenticatedWebSession, authenticate_web_mutation,
-        authenticate_web_session, issue_web_session, json_response, verify_origin,
+        authenticate_web_session, issue_web_session, json_response, require_csrf_header,
+        verify_origin,
     },
 };
 
 const QUOTE_TTL_MINUTES: i32 = 10;
 const HOLD_MINUTES: i32 = 15;
 const MAX_CHAT_LEN: usize = 2000;
+const MAX_RECIPIENT_LEN: usize = 200;
+const MAX_PHONE_LEN: usize = 32;
+const MAX_ADDRESS_LINE_LEN: usize = 500;
+const MAX_POSTAL_CODE_LEN: usize = 16;
 
 pub fn routes(state: AppState) -> Router {
     Router::new()
@@ -331,15 +336,14 @@ struct SaveAddressRequest {
     postal_code: String,
 }
 
-async fn save_address(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Response, ApiError> {
-    verify_origin(&headers, &state.config.allowed_origin)?;
-    let req: SaveAddressRequest = parse_json(&body)?;
-    let cart_id = parse_uuid(&req.cart_id, "cart_id")?;
+struct ValidatedAddress<'a> {
+    recipient: &'a str,
+    phone: &'a str,
+    address_line: &'a str,
+    postal_code: &'a str,
+}
 
+fn validate_address_fields(req: &SaveAddressRequest) -> Result<ValidatedAddress<'_>, ApiError> {
     let recipient = req.recipient.trim();
     let phone = req.phone.trim();
     let address_line = req.address.trim();
@@ -348,17 +352,37 @@ async fn save_address(
     {
         return Err(ApiError::bad_request("All address fields are required"));
     }
+    if recipient.chars().count() > MAX_RECIPIENT_LEN
+        || phone.chars().count() > MAX_PHONE_LEN
+        || address_line.chars().count() > MAX_ADDRESS_LINE_LEN
+        || postal_code.chars().count() > MAX_POSTAL_CODE_LEN
+    {
+        return Err(ApiError::bad_request(
+            "Address field exceeds maximum length",
+        ));
+    }
+    Ok(ValidatedAddress {
+        recipient,
+        phone,
+        address_line,
+        postal_code,
+    })
+}
+
+async fn save_address(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    verify_origin(&headers, &state.config.allowed_origin)?;
+    let req: SaveAddressRequest = parse_json(&body)?;
+    let cart_id = parse_uuid(&req.cart_id, "cart_id")?;
+    let address = validate_address_fields(&req)?;
 
     let owner_id = if let Some((form_session, expected_csrf)) =
         crate::line_form::authenticate_line_form_session(&state, &headers)?
     {
-        let provided_csrf = headers
-            .get("X-CSRF-Token")
-            .and_then(|v| v.to_str().ok())
-            .ok_or_else(|| ApiError::forbidden("Missing X-CSRF-Token header"))?;
-        if !crate::session::constant_time_eq(provided_csrf.as_bytes(), expected_csrf.as_bytes()) {
-            return Err(ApiError::forbidden("Invalid X-CSRF-Token"));
-        }
+        require_csrf_header(&headers, &expected_csrf)?;
         if cart_id != form_session.cart_id {
             return Err(ApiError::forbidden(
                 "cart_id does not match the bound LINE form session",
@@ -405,7 +429,7 @@ async fn save_address(
         session.owner_id
     };
 
-    let service_area = if postal_code.starts_with("10") {
+    let service_area = if address.postal_code.starts_with("10") {
         "bangkok"
     } else {
         "upcountry"
@@ -419,10 +443,10 @@ async fn save_address(
     )
     .bind(cart_id)
     .bind(owner_id)
-    .bind(recipient)
-    .bind(phone)
-    .bind(address_line)
-    .bind(postal_code)
+    .bind(address.recipient)
+    .bind(address.phone)
+    .bind(address.address_line)
+    .bind(address.postal_code)
     .bind(service_area)
     .fetch_one(&state.pool)
     .await

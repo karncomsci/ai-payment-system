@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 use crate::session::{
     ApiError, AppState, constant_time_eq, extract_cookie, generate_cookie_token, json_response,
-    sha256_bytes, verify_origin,
+    require_csrf_header, sha256_bytes, verify_origin,
 };
 use crate::web::parse_json;
 
@@ -32,6 +32,7 @@ const SESSION_SECONDS: i32 = 8 * 60 * 60;
 const PASSWORD_ITERATIONS: u32 = 210_000;
 const PASSWORD_MIN_LEN: usize = 8;
 const PASSWORD_MAX_LEN: usize = 128;
+const DUMMY_PASSWORD_SALT: &[u8] = b"loom-admin-login-dummy-salt";
 type HmacSha256 = Hmac<Sha256>;
 
 pub(crate) fn routes(state: AppState) -> Router {
@@ -232,19 +233,35 @@ async fn login(
 
     let (token, token_hash) = generate_cookie_token();
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
-    let account: LoginAccount = sqlx::query_as(
+    let account: Option<LoginAccount> = sqlx::query_as(
         "SELECT id, handle, role, credential_hash, password_hash
          FROM admin_users WHERE handle = $1 AND enabled FOR SHARE",
     )
     .bind(&body.handle)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| ApiError::internal())?
-    .ok_or_else(invalid)?;
-    let password_ok = account
-        .password_hash
-        .as_deref()
-        .is_some_and(|stored| verify_password(&body.credential, stored));
+    .map_err(|_| ApiError::internal())?;
+    let Some(account) = account else {
+        drop(tx);
+        // Equalize password-hashing work for unknown handles to avoid username enumeration.
+        let _ = pbkdf2_sha256(
+            body.credential.as_bytes(),
+            DUMMY_PASSWORD_SALT,
+            PASSWORD_ITERATIONS,
+        );
+        return Err(invalid());
+    };
+    let password_ok = match account.password_hash.as_deref() {
+        Some(stored) => verify_password(&body.credential, stored),
+        None => {
+            let _ = pbkdf2_sha256(
+                body.credential.as_bytes(),
+                DUMMY_PASSWORD_SALT,
+                PASSWORD_ITERATIONS,
+            );
+            false
+        }
+    };
     let legacy_ok = body.credential.len() == 43 && {
         let hash = sha256_bytes(body.credential.as_bytes());
         constant_time_eq(&hash, &account.credential_hash)
@@ -354,12 +371,7 @@ pub(super) async fn authenticate_mutation(
     verify_origin(headers, &state.config.allowed_origin)?;
     let admin = authenticate(state, headers, connection).await?;
     let expected = state.derive_csrf(admin.session_id, &admin.token_hash);
-    let supplied = headers
-        .get("X-CSRF-Token")
-        .map_or(&[][..], |value| value.as_bytes());
-    if !constant_time_eq(supplied, expected.as_bytes()) {
-        return Err(ApiError::forbidden("Invalid X-CSRF-Token"));
-    }
+    require_csrf_header(headers, &expected)?;
     Ok(admin)
 }
 

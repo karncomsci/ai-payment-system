@@ -63,7 +63,7 @@ async fn resolve_line_mock_checkout(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ApiError::unauthorized("Missing Authorization Bearer LINE ID token"))?;
 
-    let verified = verify_line_id_token(bearer, &state.config.line, Utc::now().timestamp())?;
+    let verified = verify_line_id_token(bearer, &state.config.line, Utc::now().timestamp()).await?;
 
     let req: ResolveRequest = serde_json::from_slice(&body)
         .map_err(|_| ApiError::bad_request("Invalid mock checkout request"))?;

@@ -1,7 +1,8 @@
 //! Website session cookies, Origin/CSRF enforcement, rate limiting, and OpenAPI errors.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, VecDeque},
+    hash::Hash,
     sync::{Arc, Mutex},
     time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,6 +26,126 @@ const SESSION_COOKIE_NAME: &str = "session";
 const SESSION_TTL_HOURS: i64 = 24;
 const RATE_LIMIT_WINDOW: StdDuration = StdDuration::from_secs(60);
 const RATE_LIMIT_MAX_REQUESTS: usize = 120;
+const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
+const RATE_LIMIT_PRUNE_EVERY: u32 = 256;
+const RECEIPT_DEDUPE_TTL: StdDuration = StdDuration::from_secs(60 * 60);
+const RECEIPT_DEDUPE_MAX_ENTRIES: usize = 4096;
+
+/// In-memory fixed-size sliding-window limiter bounded so abandoned keys cannot grow memory forever.
+struct SlidingWindowLimiter {
+    buckets: HashMap<String, VecDeque<Instant>>,
+    calls_since_prune: u32,
+}
+
+impl SlidingWindowLimiter {
+    fn new() -> Self {
+        Self {
+            buckets: HashMap::new(),
+            calls_since_prune: 0,
+        }
+    }
+
+    fn check(&mut self, key: &str, limit: usize, window: StdDuration, now: Instant) -> bool {
+        self.calls_since_prune = self.calls_since_prune.saturating_add(1);
+        if self.calls_since_prune >= RATE_LIMIT_PRUNE_EVERY {
+            self.prune(now, window);
+        }
+        if !self.buckets.contains_key(key) && self.buckets.len() >= RATE_LIMIT_MAX_BUCKETS {
+            self.evict_oldest_bucket();
+        }
+        let bucket = self.buckets.entry(key.to_owned()).or_default();
+        Self::drop_expired(bucket, now, window);
+        if bucket.len() >= limit {
+            return false;
+        }
+        bucket.push_back(now);
+        true
+    }
+
+    fn prune(&mut self, now: Instant, window: StdDuration) {
+        self.calls_since_prune = 0;
+        self.buckets.retain(|_, bucket| {
+            Self::drop_expired(bucket, now, window);
+            !bucket.is_empty()
+        });
+    }
+
+    fn drop_expired(bucket: &mut VecDeque<Instant>, now: Instant, window: StdDuration) {
+        while bucket
+            .front()
+            .is_some_and(|seen| now.saturating_duration_since(*seen) >= window)
+        {
+            bucket.pop_front();
+        }
+    }
+
+    fn evict_oldest_bucket(&mut self) {
+        if let Some(key) = self
+            .buckets
+            .iter()
+            .min_by_key(|(_, bucket)| bucket.back().copied())
+            .map(|(key, _)| key.clone())
+        {
+            self.buckets.remove(&key);
+        }
+    }
+
+    #[cfg(test)]
+    fn bucket_count(&self) -> usize {
+        self.buckets.len()
+    }
+}
+
+/// Bounded TTL set used to collapse duplicate receipt-email requests without storing email addresses.
+struct TtlDedupeSet<T> {
+    entries: HashMap<T, Instant>,
+    ttl: StdDuration,
+    max_entries: usize,
+}
+
+impl<T: Eq + Hash + Clone> TtlDedupeSet<T> {
+    fn new(ttl: StdDuration, max_entries: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            ttl,
+            max_entries,
+        }
+    }
+
+    fn claim(&mut self, key: T, now: Instant) -> bool {
+        if let Some(seen) = self.entries.get(&key) {
+            if now.saturating_duration_since(*seen) < self.ttl {
+                return false;
+            }
+            self.entries.remove(&key);
+        }
+        if self.entries.len() >= self.max_entries {
+            let ttl = self.ttl;
+            self.entries
+                .retain(|_, seen| now.saturating_duration_since(*seen) < ttl);
+        }
+        if self.entries.len() >= self.max_entries
+            && let Some(oldest) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, seen)| **seen)
+                .map(|(key, _)| key.clone())
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, now);
+        true
+    }
+
+    fn release(&mut self, key: &T) {
+        self.entries.remove(key);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -33,8 +154,8 @@ pub struct AppState {
     pub chat: Arc<Chat<'static>>,
     pub mailer: MockReceiptMailer,
     csrf_salt: [u8; 32],
-    rate_limiter: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
-    receipt_email_dedupe: Arc<Mutex<HashSet<(Uuid, Uuid, String)>>>,
+    rate_limiter: Arc<Mutex<SlidingWindowLimiter>>,
+    receipt_email_dedupe: Arc<Mutex<TtlDedupeSet<(Uuid, Uuid, String)>>>,
 }
 
 impl AppState {
@@ -61,8 +182,11 @@ impl AppState {
             chat: Arc::new(chat),
             mailer,
             csrf_salt,
-            rate_limiter: Arc::new(Mutex::new(HashMap::new())),
-            receipt_email_dedupe: Arc::new(Mutex::new(HashSet::new())),
+            rate_limiter: Arc::new(Mutex::new(SlidingWindowLimiter::new())),
+            receipt_email_dedupe: Arc::new(Mutex::new(TtlDedupeSet::new(
+                RECEIPT_DEDUPE_TTL,
+                RECEIPT_DEDUPE_MAX_ENTRIES,
+            ))),
         }
     }
 
@@ -78,7 +202,10 @@ impl AppState {
             .receipt_email_dedupe
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        set.insert((session_id, order_id, request_id.to_owned()))
+        set.claim(
+            (session_id, order_id, request_id.to_owned()),
+            Instant::now(),
+        )
     }
 
     /// Release a `request_id` claim if mock SMTP delivery fails so a later manual retry can proceed.
@@ -92,18 +219,20 @@ impl AppState {
             .receipt_email_dedupe
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        set.remove(&(session_id, order_id, request_id.to_owned()));
+        set.release(&(session_id, order_id, request_id.to_owned()));
     }
 
     pub fn check_rate_limit(&self, key: &str) -> Result<(), ApiError> {
-        let now = Instant::now();
-        let mut map = self
+        let mut limiter = self
             .rate_limiter
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let bucket = map.entry(key.to_owned()).or_default();
-        bucket.retain(|&ts| now.duration_since(ts) < RATE_LIMIT_WINDOW);
-        if bucket.len() >= RATE_LIMIT_MAX_REQUESTS {
+        if !limiter.check(
+            key,
+            RATE_LIMIT_MAX_REQUESTS,
+            RATE_LIMIT_WINDOW,
+            Instant::now(),
+        ) {
             return Err(ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
@@ -111,7 +240,6 @@ impl AppState {
                 true,
             ));
         }
-        bucket.push(now);
         Ok(())
     }
 
@@ -382,6 +510,17 @@ pub async fn authenticate_web_session(
     Ok(authed)
 }
 
+/// Compare the `X-CSRF-Token` request header with the expected token in constant time.
+pub fn require_csrf_header(headers: &HeaderMap, expected: &str) -> Result<(), ApiError> {
+    let Some(provided) = headers.get("X-CSRF-Token").and_then(|v| v.to_str().ok()) else {
+        return Err(ApiError::forbidden("Missing X-CSRF-Token header"));
+    };
+    if !constant_time_eq(provided.as_bytes(), expected.as_bytes()) {
+        return Err(ApiError::forbidden("Invalid X-CSRF-Token"));
+    }
+    Ok(())
+}
+
 /// Authenticate a mutating WEB request: Origin + session cookie + constant-time `X-CSRF-Token`.
 pub async fn authenticate_web_mutation(
     state: &AppState,
@@ -389,12 +528,7 @@ pub async fn authenticate_web_mutation(
 ) -> Result<AuthenticatedWebSession, ApiError> {
     verify_origin(headers, &state.config.allowed_origin)?;
     let session = authenticate_web_session(state, headers).await?;
-    let Some(provided) = headers.get("X-CSRF-Token").and_then(|v| v.to_str().ok()) else {
-        return Err(ApiError::forbidden("Missing X-CSRF-Token header"));
-    };
-    if !constant_time_eq(provided.as_bytes(), session.csrf_token.as_bytes()) {
-        return Err(ApiError::forbidden("Invalid X-CSRF-Token"));
-    }
+    require_csrf_header(headers, &session.csrf_token)?;
     Ok(session)
 }
 
@@ -405,5 +539,57 @@ fn datetime_to_system_time(dt: DateTime<Utc>) -> SystemTime {
         UNIX_EPOCH + StdDuration::new(secs as u64, nanos)
     } else {
         UNIX_EPOCH
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rate_limiter_enforces_window_and_bounds_buckets() {
+        let mut limiter = SlidingWindowLimiter::new();
+        let now = Instant::now();
+        let window = StdDuration::from_secs(60);
+
+        assert!(limiter.check("session-a", 2, window, now));
+        assert!(limiter.check("session-a", 2, window, now));
+        assert!(!limiter.check("session-a", 2, window, now));
+        assert!(limiter.check("session-a", 2, window, now + window));
+
+        for index in 0..=RATE_LIMIT_MAX_BUCKETS {
+            assert!(limiter.check(&format!("session-{index}"), 2, window, now));
+        }
+        assert!(limiter.bucket_count() <= RATE_LIMIT_MAX_BUCKETS);
+    }
+
+    #[test]
+    fn rate_limiter_prunes_expired_buckets() {
+        let mut limiter = SlidingWindowLimiter::new();
+        let now = Instant::now();
+        let window = StdDuration::from_secs(60);
+        assert!(limiter.check("old", 1, window, now));
+        limiter.prune(now + window, window);
+        assert_eq!(limiter.bucket_count(), 0);
+    }
+
+    #[test]
+    fn receipt_dedupe_expires_and_stays_bounded() {
+        let mut dedupe = TtlDedupeSet::new(StdDuration::from_secs(60), 2);
+        let t0 = Instant::now();
+        let t1 = t0 + StdDuration::from_secs(1);
+        let t2 = t0 + StdDuration::from_secs(2);
+
+        assert!(dedupe.claim("req-a", t0));
+        assert!(!dedupe.claim("req-a", t1));
+        assert!(dedupe.claim("req-b", t1));
+        assert!(dedupe.claim("req-c", t2));
+        assert_eq!(dedupe.len(), 2);
+        assert!(!dedupe.claim("req-c", t2));
+
+        let expired = t2 + StdDuration::from_secs(61);
+        assert!(dedupe.claim("req-d", expired));
+        assert_eq!(dedupe.len(), 1);
+        assert!(!dedupe.claim("req-d", expired));
     }
 }
