@@ -366,6 +366,11 @@ async fn changes_mock_agent_order_and_falls_back_only_when_enabled(pool: PgPool)
             "version": version,
             "provider_order": ["google_antigravity", "codex", "claude_code"],
             "automatic_fallback": fallback,
+            "provider_models": {
+                "claude_code": "opus",
+                "codex": "gpt-5",
+                "google_antigravity": "gemini-2.5-flash",
+            },
         })
     };
     let denied = request(
@@ -378,6 +383,23 @@ async fn changes_mock_agent_order_and_falls_back_only_when_enabled(pool: PgPool)
     )
     .await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let mut invalid = settings(0, false);
+    invalid["provider_models"]["codex"] = json!("unsupported-model");
+    let rejected = request(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/assistant",
+        &owner.cookie,
+        &owner.csrf,
+        invalid,
+    )
+    .await;
+    assert_eq!(
+        rejected.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        rejected.body
+    );
     for (version, fallback) in [(0, false), (1, true)] {
         let saved = request(
             &app,
@@ -404,6 +426,17 @@ async fn changes_mock_agent_order_and_falls_back_only_when_enabled(pool: PgPool)
         assert_eq!(reply.contains("current cart"), fallback);
         assert_eq!(reply.contains("I sent your question to staff"), !fallback);
     }
+    let loaded = request(
+        &app,
+        Method::GET,
+        "/api/v1/admin/assistant",
+        &owner.cookie,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(loaded.status, StatusCode::OK, "{}", loaded.body);
+    assert_eq!(loaded.body, settings(2, true));
     let tickets = request(
         &app,
         Method::GET,

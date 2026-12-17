@@ -7,7 +7,7 @@ use bytes::Bytes;
 use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use sqlx::{FromRow, PgConnection};
+use sqlx::{FromRow, PgConnection, types::Json};
 
 use crate::{
     admin::{authenticate, authenticate_mutation, record_audit},
@@ -40,19 +40,72 @@ impl Provider {
     }
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderModels {
+    claude_code: String,
+    codex: String,
+    google_antigravity: String,
+}
+
+impl Default for ProviderModels {
+    fn default() -> Self {
+        Self {
+            claude_code: "sonnet".into(),
+            codex: "gpt-5-codex".into(),
+            google_antigravity: "gemini-2.5-pro".into(),
+        }
+    }
+}
+
+impl ProviderModels {
+    fn is_allowed(&self) -> bool {
+        matches!(self.claude_code.as_str(), "sonnet" | "opus" | "haiku")
+            && matches!(
+                self.codex.as_str(),
+                "gpt-5-codex" | "gpt-5" | "codex-mini-latest"
+            )
+            && matches!(
+                self.google_antigravity.as_str(),
+                "gemini-2.5-pro" | "gemini-2.5-flash" | "gemini-2.0-flash"
+            )
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Update {
     version: i64,
     provider_order: [Provider; 3],
     automatic_fallback: bool,
+    provider_models: ProviderModels,
 }
 
-#[derive(FromRow, Serialize)]
+#[derive(FromRow)]
+struct SettingsRow {
+    version: i64,
+    provider_order: Vec<String>,
+    automatic_fallback: bool,
+    provider_models: Json<ProviderModels>,
+}
+
+#[derive(Serialize)]
 pub(crate) struct Settings {
     version: i64,
     provider_order: Vec<String>,
     pub(crate) automatic_fallback: bool,
+    provider_models: ProviderModels,
+}
+
+impl From<SettingsRow> for Settings {
+    fn from(row: SettingsRow) -> Self {
+        Self {
+            version: row.version,
+            provider_order: row.provider_order,
+            automatic_fallback: row.automatic_fallback,
+            provider_models: row.provider_models.0,
+        }
+    }
 }
 
 impl Settings {
@@ -69,11 +122,13 @@ impl Settings {
 }
 
 pub(crate) async fn load(connection: &mut PgConnection) -> Result<Option<Settings>, ApiError> {
-    sqlx::query_as(
-        "SELECT version, provider_order, automatic_fallback FROM mock_assistant_settings",
+    sqlx::query_as::<_, SettingsRow>(
+        "SELECT version, provider_order, automatic_fallback, provider_models
+         FROM mock_assistant_settings",
     )
     .fetch_optional(connection)
     .await
+    .map(|row| row.map(Settings::from))
     .map_err(|_| ApiError::internal())
 }
 
@@ -95,6 +150,7 @@ async fn get_settings(
         .map(|provider| provider.as_str().to_owned())
         .to_vec(),
         automatic_fallback: state.config.mock_quota_exhausted,
+        provider_models: ProviderModels::default(),
     });
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(json_response(StatusCode::OK, &json!(settings), None))
@@ -115,27 +171,37 @@ async fn save_settings(
             "Each mock provider must appear exactly once",
         ));
     }
+    if !update.provider_models.is_allowed() {
+        return Err(ApiError::bad_request(
+            "Unsupported model selected for assistant provider",
+        ));
+    }
     let names: Vec<_> = update
         .provider_order
         .map(|provider| provider.as_str().to_owned())
         .to_vec();
+    let models = Json(&update.provider_models);
     let version: Option<i64> = if update.version == 0 {
         sqlx::query_scalar(
-            "INSERT INTO mock_assistant_settings (version, provider_order, automatic_fallback)
-             VALUES (1, $1, $2) ON CONFLICT DO NOTHING RETURNING version",
+            "INSERT INTO mock_assistant_settings
+                 (version, provider_order, automatic_fallback, provider_models)
+             VALUES (1, $1, $2, $3) ON CONFLICT DO NOTHING RETURNING version",
         )
         .bind(&names)
         .bind(update.automatic_fallback)
+        .bind(models)
         .fetch_optional(&mut *tx)
         .await
     } else {
         sqlx::query_scalar(
             "UPDATE mock_assistant_settings
-             SET version = version + 1, provider_order = $1, automatic_fallback = $2
-             WHERE version = $3 RETURNING version",
+             SET version = version + 1, provider_order = $1, automatic_fallback = $2,
+                 provider_models = $3
+             WHERE version = $4 RETURNING version",
         )
         .bind(&names)
         .bind(update.automatic_fallback)
+        .bind(models)
         .bind(update.version)
         .fetch_optional(&mut *tx)
         .await
@@ -157,6 +223,7 @@ async fn save_settings(
             version,
             provider_order: names,
             automatic_fallback: update.automatic_fallback,
+            provider_models: update.provider_models,
         }),
         None,
     ))
