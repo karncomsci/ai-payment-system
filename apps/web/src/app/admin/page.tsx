@@ -32,36 +32,7 @@ export default function AdminPage() {
   const [notice, setNotice] = useState("");
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [section, setSection] = useState<"catalog" | "orders" | "handoff" | "assistant" | "audit" | null>(null);
-  const [googleEnabled, setGoogleEnabled] = useState(false);
 
-  useEffect(() => {
-    const messages: Record<string, string> = {
-      google_not_allowed: "อีเมล Google นี้ยังไม่ได้รับสิทธิ์สำหรับหลังบ้าน",
-      google_denied: "คุณยกเลิกการเข้าสู่ระบบด้วย Google",
-      google_state: "เซสชัน Google หมดอายุ กรุณาลองอีกครั้ง",
-      google_failed: "เชื่อมต่อ Google ไม่ได้ กรุณาลองอีกครั้ง",
-      google_rate_limited: "มีการลองหลายครั้ง กรุณารอแล้วลองอีกครั้ง",
-      google_unavailable: "Google Login ยังไม่พร้อมใช้งาน",
-    };
-    const params = new URLSearchParams(window.location.search);
-    const error = params.get("login_error");
-    if (error) window.history.replaceState({}, "", window.location.pathname);
-    const message = error
-      ? (messages[error] ?? "เข้าสู่ระบบด้วย Google ไม่สำเร็จ กรุณาลองอีกครั้ง")
-      : "";
-    const timer = window.setTimeout(() => {
-      if (message) setNotice(message);
-    }, 0);
-    const controller = new AbortController();
-    fetch("/api/v1/admin/oauth/google", { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : { enabled: false }))
-      .then((data: { enabled?: boolean }) => setGoogleEnabled(Boolean(data.enabled)))
-      .catch(() => undefined);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -175,17 +146,6 @@ export default function AdminPage() {
               </label>
               <button type="submit" className="primary-button" disabled={busy}>เข้าสู่ระบบ</button>
             </form>
-            <div className="admin-login-alt">
-              <button
-                type="button"
-                className="outline-button"
-                disabled={!googleEnabled}
-                onClick={() => window.location.assign("/api/v1/admin/oauth/google/start")}
-              >
-                เข้าสู่ระบบด้วย Google
-              </button>
-              {!googleEnabled && <p className="admin-note">Google Login ยังไม่เปิดใช้งาน</p>}
-            </div>
           </>
         )}
       </section>

@@ -186,10 +186,13 @@ impl ServerHandler for ShopTools {
                 Ok(CallToolResult::structured(json!({
                     "products": items.into_iter().take(3).map(|item| json!({
                         "variant_id": item.variant_id,
+                        "product_id": item.product_id,
                         "sku": item.sku,
                         "name_th": item.name_th,
                         "name_en": item.name_en,
                         "size": item.size,
+                        "color_th": item.color_th,
+                        "color_en": item.color_en,
                         "unit_price_minor": item.unit_price_minor,
                         "available": item.available,
                     })).collect::<Vec<_>>()
@@ -235,10 +238,13 @@ fn catalog_output_schema() -> Value {
         "type": "object", "additionalProperties": false, "required": ["products"],
         "properties": {"products": {"type": "array", "maxItems": 3, "items": {
             "type": "object", "additionalProperties": false,
-            "required": ["variant_id", "sku", "name_th", "name_en", "size", "unit_price_minor", "available"],
+            "required": ["variant_id", "product_id", "sku", "name_th", "name_en", "size", "color_th", "color_en", "unit_price_minor", "available"],
             "properties": {
-                "variant_id": {"type": "string", "format": "uuid"}, "sku": {"type": "string"},
+                "variant_id": {"type": "string", "format": "uuid"},
+                "product_id": {"type": "string", "format": "uuid"},
+                "sku": {"type": "string"},
                 "name_th": {"type": "string"}, "name_en": {"type": "string"}, "size": {"type": "string"},
+                "color_th": {"type": "string"}, "color_en": {"type": "string"},
                 "unit_price_minor": {"type": "integer", "minimum": 0},
                 "available": {"type": "integer", "minimum": 0},
             },

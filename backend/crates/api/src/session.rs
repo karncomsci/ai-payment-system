@@ -169,13 +169,47 @@ impl AppState {
             rand::thread_rng().fill_bytes(&mut key);
             key
         });
-        let chat = Chat::new(
+        let mut chat = Chat::new(
             pool.clone(),
             include_str!("../../../../prompts/sales-agent.system.md"),
             include_str!("../../../../prompts/tool-policies.json"),
             10,
         )
         .expect("versioned storefront chat policy");
+        let mcp_bin = std::env::var("MCP_SERVER_BIN")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .or_else(|| {
+                let candidate = std::env::current_exe()
+                    .ok()?
+                    .parent()?
+                    .join(if cfg!(windows) {
+                        "mcp-server.exe"
+                    } else {
+                        "mcp-server"
+                    });
+                candidate.is_file().then_some(candidate)
+            })
+            .or_else(|| {
+                let candidate = std::path::PathBuf::from(if cfg!(windows) {
+                    "/usr/local/bin/mcp-server.exe"
+                } else {
+                    "/usr/local/bin/mcp-server"
+                });
+                candidate.is_file().then_some(candidate)
+            });
+        let catalog_db_url = std::env::var("MCP_CATALOG_DATABASE_URL")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                std::env::var("DATABASE_URL")
+                    .ok()
+                    .filter(|value| !value.trim().is_empty())
+            });
+        if let (Some(bin), Some(url)) = (mcp_bin, catalog_db_url) {
+            chat.enable_mcp(bin, url);
+        }
         Self {
             pool,
             config,

@@ -3,10 +3,12 @@
 use std::{
     collections::{BTreeMap, HashSet},
     future::Future,
+    path::{Path, PathBuf},
     pin::Pin,
     time::Duration,
 };
 
+use crate::mcp::McpHost;
 use application::{
     cart::{self, Cart, CartError, CartItem, ProductSummary},
     identity::Principal,
@@ -345,6 +347,8 @@ pub struct Chat<'a> {
     system_prompt: &'a str,
     tools: BTreeMap<Tool, Value>,
     quote_ttl_minutes: i32,
+    pub mcp_server_bin: Option<PathBuf>,
+    pub catalog_database_url: Option<String>,
 }
 
 impl<'a> Chat<'a> {
@@ -372,7 +376,14 @@ impl<'a> Chat<'a> {
             system_prompt,
             tools,
             quote_ttl_minutes,
+            mcp_server_bin: None,
+            catalog_database_url: None,
         })
+    }
+
+    pub fn enable_mcp(&mut self, bin: PathBuf, database_url: String) {
+        self.mcp_server_bin = Some(bin);
+        self.catalog_database_url = Some(database_url);
     }
 
     pub async fn run_turn(
@@ -507,7 +518,18 @@ impl<'a> Chat<'a> {
                 if query.is_empty() || query.chars().count() > 120 {
                     return Ok(Reply::Ask);
                 }
-                let mut products = cart::search_products(&self.pool, query).await?;
+                let mut products = if let (Some(bin), Some(url)) =
+                    (&self.mcp_server_bin, &self.catalog_database_url)
+                {
+                    search_products_via_mcp(bin, url, query)
+                        .await
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                if products.is_empty() {
+                    products = cart::search_products(&self.pool, query).await?;
+                }
                 products.truncate(3);
                 Ok(Reply::Products(products))
             }
@@ -581,4 +603,90 @@ impl<'a> Chat<'a> {
             _ => Ok(Reply::Ask),
         }
     }
+}
+
+async fn search_products_via_mcp(
+    bin: &Path,
+    database_url: &str,
+    query: &str,
+) -> Result<Vec<ProductSummary>, ()> {
+    let host = McpHost::catalog(bin, database_url).await.map_err(|_| ())?;
+    let arguments = serde_json::json!({ "query": query })
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let result = host
+        .call_tool("search_products", arguments)
+        .await
+        .map_err(|_| ())?;
+    let _ = host.close().await;
+    let content = result.structured_content.ok_or(())?;
+    let products = content
+        .get("products")
+        .and_then(|value| value.as_array())
+        .ok_or(())?;
+    let mut summaries = Vec::with_capacity(products.len());
+    for item in products {
+        let variant_id = item
+            .get("variant_id")
+            .and_then(|value| value.as_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or(())?;
+        let product_id = item
+            .get("product_id")
+            .and_then(|value| value.as_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .unwrap_or_default();
+        let sku = item
+            .get("sku")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let name_th = item
+            .get("name_th")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let name_en = item
+            .get("name_en")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let size = item
+            .get("size")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let color_th = item
+            .get("color_th")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let color_en = item
+            .get("color_en")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let unit_price_minor = item
+            .get("unit_price_minor")
+            .and_then(|value| value.as_i64())
+            .unwrap_or_default();
+        let available = item
+            .get("available")
+            .and_then(|value| value.as_i64())
+            .unwrap_or_default() as i32;
+        summaries.push(ProductSummary {
+            variant_id,
+            product_id,
+            sku,
+            name_th,
+            name_en,
+            size,
+            color_th,
+            color_en,
+            unit_price_minor,
+            available,
+        });
+    }
+    Ok(summaries)
 }

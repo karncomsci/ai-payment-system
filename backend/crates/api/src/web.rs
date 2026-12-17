@@ -1150,6 +1150,35 @@ impl LlmProvider for QuotaFixture {
 
 fn storefront_reply(reply: &Reply, language: Language) -> String {
     let mut message = reply.message(language).to_owned();
+    if let Reply::ConfirmationRequired(quote) = reply {
+        use std::fmt::Write;
+        let methods = quote.methods.join(", ");
+        let methods = if methods.is_empty() {
+            "mock".to_owned()
+        } else {
+            methods
+        };
+        match language {
+            Language::Thai => {
+                let _ = write!(
+                    message,
+                    "\nยอดชำระ {} {} · วิธีชำระที่ใช้ได้: {} · กรุณากดยืนยันหลังตรวจยอด",
+                    quote.amount_minor / 100,
+                    quote.currency,
+                    methods
+                );
+            }
+            Language::English => {
+                let _ = write!(
+                    message,
+                    "\nTotal {} {} · Available payment methods: {} · Please confirm after reviewing",
+                    quote.amount_minor / 100,
+                    quote.currency,
+                    methods
+                );
+            }
+        }
+    }
     if let Reply::Products(items) = reply {
         for item in items {
             let (name, color, in_stock) = match language {

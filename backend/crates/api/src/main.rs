@@ -61,8 +61,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if let Ok(secure) = env::var("SESSION_COOKIE_SECURE") {
             config.secure_cookies = secure.eq_ignore_ascii_case("true");
         }
-        config.google_oauth = api::admin::google_oauth::config_from_env(&config.allowed_origin)
-            .map_err(std::io::Error::other)?;
         if let Some(secret) = env::var("APP_CSRF_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty())
@@ -91,6 +89,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
             && !liff_id.trim().is_empty()
         {
             config.line.liff_id = Some(liff_id.trim().to_owned());
+        }
+        if let (Ok(handle), Ok(password)) = (env::var("USER_ADMIN"), env::var("PASS_ADMIN")) {
+            let handle = handle.trim();
+            let password = password.trim();
+            if !handle.is_empty() && !password.is_empty() {
+                api::admin::ensure_env_admin(&pool, handle, password)
+                    .await
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+            }
         }
         app(pool, config)
     } else {

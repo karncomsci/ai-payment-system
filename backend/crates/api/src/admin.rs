@@ -1,7 +1,6 @@
 //! Admin authentication and authorization, isolated from customer sessions.
 
 mod catalog;
-pub mod google_oauth;
 mod orders;
 
 use axum::{
@@ -38,7 +37,6 @@ type HmacSha256 = Hmac<Sha256>;
 pub(crate) fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/admin/login", post(login))
-        .merge(google_oauth::routes())
         .route("/api/v1/admin/session", get(session).delete(logout))
         .route("/api/v1/admin/audit", get(audit_history))
         .merge(catalog::routes())
@@ -147,6 +145,24 @@ pub async fn set_admin_password(
         return Err("Admin does not exist".into());
     }
     Ok(())
+}
+
+/// Ensure an admin account from fixed environment credentials exists and uses that password.
+pub async fn ensure_env_admin(
+    pool: &PgPool,
+    handle: &str,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !valid_handle(handle) {
+        return Err("Invalid admin handle".into());
+    }
+    validate_password(password)?;
+    match provision(pool, handle, "OWNER").await {
+        Ok(_) => {}
+        Err(error) if error.to_string() == "Admin already exists" => {}
+        Err(error) => return Err(error),
+    }
+    set_admin_password(pool, handle, password).await
 }
 
 /// Provision a named account with a generated credential. Existing accounts cannot be replaced.
