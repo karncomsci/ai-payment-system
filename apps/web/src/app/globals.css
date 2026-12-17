@@ -110,6 +110,8 @@ button:disabled { cursor: not-allowed; opacity: .58; }
   gap: 20px; align-items: start;
 }
 .admin-menu, .admin-content, .admin-entries { display: grid; gap: 10px; min-width: 0; }
+.admin-login-alt { display: grid; gap: 8px; margin-top: 12px; }
+.admin-note { margin: 0; font-size: .85rem; color: #5b6b63; }
 .admin-menu button { justify-content: start; }
 .admin-menu [aria-pressed="true"] { background: var(--color-loom-wash); }
 .admin-content, .admin-entries { overflow-wrap: anywhere; }

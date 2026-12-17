@@ -57,6 +57,16 @@ pub struct ApiConfig {
     pub csrf_key: Option<[u8; 32]>,
     pub line_routes_enabled: bool,
     pub line: LineConfig,
+    pub google_oauth: Option<GoogleOAuthConfig>,
+}
+
+/// Google OAuth settings for Admin login.
+#[derive(Clone)]
+pub struct GoogleOAuthConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    pub redirect_uri: String,
+    pub admin_emails: Vec<(String, String)>,
 }
 
 impl ApiConfig {
@@ -69,6 +79,7 @@ impl ApiConfig {
             csrf_key: None,
             line_routes_enabled: true,
             line: LineConfig::mock_default(),
+            google_oauth: None,
         }
     }
 }
