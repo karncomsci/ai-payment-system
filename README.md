@@ -33,7 +33,7 @@ worker รายงาน `operations_attention` เมื่อมีการ�
 
 หลังบ้านรองรับ Google OAuth สำหรับผู้ดูแลที่มีบัญชี Admin อยู่แล้ว โดยผูกอีเมล Google ที่ยืนยันแล้วกับชื่อบัญชีผ่านตัวแปรสภาพแวดล้อมฝั่งเซิร์ฟเวอร์
 
-1. สร้าง OAuth client แบบ Web application ใน Google Cloud Console แล้วเพิ่ม Authorized redirect URI เป็น `https://<โดเมนของคุณ>/api/v1/admin/oauth/google/callback`
+1. สร้าง OAuth client แบบ Web application ใน Google Cloud Console แล้วเพิ่ม Authorized redirect URI เป็น `https://<โดเมนของคุณ>/api/v1/admin/oauth/google/callback` (หรือถ้าลงทะเบียนเป็น `https://<โดเมนของคุณ>/` ให้ตั้ง `GOOGLE_OAUTH_REDIRECT_URI` เป็น origin นั้น ระบบจะส่งต่อไปยัง callback ให้อัตโนมัติ)
 2. ตั้งค่า `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` และ `GOOGLE_ADMIN_EMAILS` เช่น `owner@gmail.com:admin07` (หลายคนคั่นด้วย `,` รูปแบบ `email:handle`) บน Vercel Production
 3. ถ้าไม่ตั้ง `GOOGLE_OAUTH_REDIRECT_URI` ระบบจะใช้ `WEB_ALLOWED_ORIGIN` ต่อด้วย `/api/v1/admin/oauth/google/callback` ให้อัตโนมัติ
 
