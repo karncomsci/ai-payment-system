@@ -11,6 +11,9 @@ test("opens the Saidee Store storefront", async ({ page }) => {
   await expect(page.locator('header nav a[href="#assistant"]')).toHaveCount(0);
   await expect(page.getByTestId("line-oa-panel")).toHaveCount(0);
   await expect(page.getByTestId("assistant-drawer")).toBeVisible();
+  const productImage = page.getByTestId("variant-tee-black-m").locator("img");
+  await expect(productImage).toBeVisible();
+  await expect.poll(() => productImage.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await page.getByTestId("chat-close").click();
   await expect(page.getByTestId("chat-toggle")).toBeVisible();
 });
