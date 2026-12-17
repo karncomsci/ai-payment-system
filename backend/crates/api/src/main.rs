@@ -34,6 +34,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
             println!("{credential}");
             return Ok(());
         }
+        if command.as_deref() == Some("--set-admin-password") {
+            let handle = args.next().ok_or("An admin handle is required")?;
+            let password = args.next().ok_or("A password is required")?;
+            if args.next().is_some() {
+                return Err("Expected --set-admin-password HANDLE PASSWORD".into());
+            }
+            api::admin::set_admin_password(&pool, &handle, &password).await?;
+            println!("Admin password updated");
+            return Ok(());
+        }
         if env::var("SEED_MOCK_CATALOG").as_deref() == Ok("true") {
             let mut tx = pool.begin().await?;
             sqlx::raw_sql(include_str!("../../../seeds/mock.sql"))
@@ -51,6 +61,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if let Ok(secure) = env::var("SESSION_COOKIE_SECURE") {
             config.secure_cookies = secure.eq_ignore_ascii_case("true");
         }
+        config.google_oauth = api::admin::google_oauth::config_from_env(&config.allowed_origin)
+            .map_err(std::io::Error::other)?;
         if let Some(secret) = env::var("APP_CSRF_SECRET")
             .ok()
             .filter(|secret| !secret.is_empty())
@@ -82,8 +94,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
         app(pool, config)
     } else {
-        if command.as_deref() == Some("--provision-admin") {
-            return Err("DATABASE_URL is required to provision an admin".into());
+        if matches!(
+            command.as_deref(),
+            Some("--provision-admin" | "--set-admin-password")
+        ) {
+            return Err("DATABASE_URL is required to manage an admin".into());
         }
         health::routes()
     };

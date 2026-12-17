@@ -1,6 +1,7 @@
 //! Admin authentication and authorization, isolated from customer sessions.
 
 mod catalog;
+pub mod google_oauth;
 mod orders;
 
 use axum::{
@@ -9,10 +10,14 @@ use axum::{
     response::Response,
     routing::{get, post},
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use bytes::Bytes;
+use hmac::{Hmac, Mac};
 use http::{HeaderMap, StatusCode};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::Sha256;
 use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -24,10 +29,15 @@ use crate::web::parse_json;
 
 const ADMIN_COOKIE: &str = "admin_session";
 const SESSION_SECONDS: i32 = 8 * 60 * 60;
+const PASSWORD_ITERATIONS: u32 = 210_000;
+const PASSWORD_MIN_LEN: usize = 8;
+const PASSWORD_MAX_LEN: usize = 128;
+type HmacSha256 = Hmac<Sha256>;
 
 pub(crate) fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/admin/login", post(login))
+        .merge(google_oauth::routes())
         .route("/api/v1/admin/session", get(session).delete(logout))
         .route("/api/v1/admin/audit", get(audit_history))
         .merge(catalog::routes())
@@ -43,6 +53,99 @@ fn valid_handle(handle: &str) -> bool {
         && handle.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
         })
+}
+
+fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(password).expect("HMAC accepts any key size");
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut block: [u8; 32] = mac.finalize().into_bytes().into();
+    let mut output = block;
+    for _ in 1..iterations {
+        let mut mac = HmacSha256::new_from_slice(password).expect("HMAC accepts any key size");
+        mac.update(&block);
+        block = mac.finalize().into_bytes().into();
+        for (left, right) in output.iter_mut().zip(block.iter()) {
+            *left ^= right;
+        }
+    }
+    output
+}
+
+pub fn validate_password(password: &str) -> Result<(), &'static str> {
+    if password.len() < PASSWORD_MIN_LEN || password.len() > PASSWORD_MAX_LEN {
+        return Err("Password must be 8 to 128 characters");
+    }
+    Ok(())
+}
+
+/// Hash an admin password with a random salt for storage. Returns `pbkdf2_sha256$iterations$salt$hash`.
+pub fn hash_password(password: &str) -> Result<String, &'static str> {
+    validate_password(password)?;
+    let mut salt = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut salt);
+    let hash = pbkdf2_sha256(password.as_bytes(), &salt, PASSWORD_ITERATIONS);
+    Ok(format!(
+        "pbkdf2_sha256${PASSWORD_ITERATIONS}${}${}",
+        URL_SAFE_NO_PAD.encode(salt),
+        URL_SAFE_NO_PAD.encode(hash)
+    ))
+}
+
+pub fn verify_password(password: &str, stored: &str) -> bool {
+    let mut parts = stored.split('$');
+    let (Some("pbkdf2_sha256"), Some(iterations), Some(salt), Some(expected), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return false;
+    };
+    let Ok(iterations) = iterations.parse::<u32>() else {
+        return false;
+    };
+    if !(1..=2_000_000).contains(&iterations) {
+        return false;
+    }
+    let (Ok(salt), Ok(expected)) = (
+        URL_SAFE_NO_PAD.decode(salt),
+        URL_SAFE_NO_PAD.decode(expected),
+    ) else {
+        return false;
+    };
+    if expected.len() != 32 || salt.is_empty() || password.len() > 1024 {
+        return false;
+    }
+    let actual = pbkdf2_sha256(password.as_bytes(), &salt, iterations);
+    constant_time_eq(&actual, &expected)
+}
+
+/// Set a normal password for an existing Admin account and retire any old generated credential.
+pub async fn set_admin_password(
+    pool: &PgPool,
+    handle: &str,
+    password: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !valid_handle(handle) {
+        return Err("Invalid admin handle".into());
+    }
+    let password_hash = hash_password(password)?;
+    let (_, retired_hash) = generate_cookie_token();
+    let updated = sqlx::query(
+        "UPDATE admin_users SET password_hash = $1, credential_hash = $2 WHERE handle = $3",
+    )
+    .bind(password_hash)
+    .bind(retired_hash.as_slice())
+    .bind(handle)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if updated != 1 {
+        return Err("Admin does not exist".into());
+    }
+    Ok(())
 }
 
 /// Provision a named account with a generated credential. Existing accounts cannot be replaced.
@@ -81,10 +184,19 @@ struct LoginBody {
 #[derive(FromRow)]
 pub(super) struct Admin {
     pub(super) id: Uuid,
-    session_id: Uuid,
+    pub(super) session_id: Uuid,
+    pub(super) handle: String,
+    pub(super) role: String,
+    pub(super) token_hash: Vec<u8>,
+}
+
+#[derive(FromRow)]
+struct LoginAccount {
+    id: Uuid,
     handle: String,
     role: String,
-    token_hash: Vec<u8>,
+    credential_hash: Vec<u8>,
+    password_hash: Option<String>,
 }
 
 impl Admin {
@@ -114,34 +226,50 @@ async fn login(
     state.check_rate_limit("admin-login")?;
     let body: LoginBody = parse_json(&body)?;
     let invalid = || ApiError::unauthorized("Invalid admin credentials");
-    if !valid_handle(&body.handle) || body.credential.len() != 43 {
+    if !valid_handle(&body.handle) || body.credential.is_empty() || body.credential.len() > 128 {
         return Err(invalid());
     }
 
-    let hash = sha256_bytes(body.credential.as_bytes());
     let (token, token_hash) = generate_cookie_token();
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
-    let admin: Admin = sqlx::query_as(
-        "WITH account AS (
-             SELECT id, handle, role FROM admin_users
-             WHERE handle = $1 AND credential_hash = $2 AND enabled
-             FOR SHARE
-         ), issued AS (
-             INSERT INTO admin_sessions (admin_id, token_hash, expires_at)
-             SELECT id, $3, statement_timestamp() + make_interval(secs => $4) FROM account
-             RETURNING id, token_hash
-         )
-         SELECT account.id, account.handle, account.role, issued.id AS session_id, issued.token_hash
-         FROM account CROSS JOIN issued",
+    let account: LoginAccount = sqlx::query_as(
+        "SELECT id, handle, role, credential_hash, password_hash
+         FROM admin_users WHERE handle = $1 AND enabled FOR SHARE",
     )
-    .bind(body.handle)
-    .bind(hash.as_slice())
-    .bind(token_hash.as_slice())
-    .bind(f64::from(SESSION_SECONDS))
+    .bind(&body.handle)
     .fetch_optional(&mut *tx)
     .await
     .map_err(|_| ApiError::internal())?
     .ok_or_else(invalid)?;
+    let password_ok = account
+        .password_hash
+        .as_deref()
+        .is_some_and(|stored| verify_password(&body.credential, stored));
+    let legacy_ok = body.credential.len() == 43 && {
+        let hash = sha256_bytes(body.credential.as_bytes());
+        constant_time_eq(&hash, &account.credential_hash)
+    };
+    if !password_ok && !legacy_ok {
+        return Err(invalid());
+    }
+    let session_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO admin_sessions (admin_id, token_hash, expires_at)
+         VALUES ($1, $2, statement_timestamp() + make_interval(secs => $3))
+         RETURNING id",
+    )
+    .bind(account.id)
+    .bind(token_hash.as_slice())
+    .bind(f64::from(SESSION_SECONDS))
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let admin = Admin {
+        id: account.id,
+        session_id,
+        handle: account.handle,
+        role: account.role,
+        token_hash: token_hash.to_vec(),
+    };
     record_audit(&mut tx, &admin, "admin.login", admin.session_id).await?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     let cookie = format_cookie(&token, SESSION_SECONDS, state.config.secure_cookies);
@@ -289,4 +417,45 @@ async fn audit_history(
         &json!({ "entries": entries }),
         None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pbkdf2_sha256_matches_known_vector() {
+        let digest = pbkdf2_sha256(b"password", b"salt", 1);
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(digest),
+            "Eg-2z_z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs"
+        );
+    }
+
+    #[test]
+    fn hashes_and_verifies_passwords() {
+        let password = "correct horse battery staple";
+        let stored = hash_password(password).unwrap();
+        assert!(stored.starts_with("pbkdf2_sha256$"));
+        assert!(!stored.contains(password));
+        assert_ne!(stored, hash_password(password).unwrap());
+        assert!(verify_password(password, &stored));
+        assert!(!verify_password("wrong password", &stored));
+    }
+
+    #[test]
+    fn rejects_invalid_passwords_and_malformed_hashes() {
+        assert!(validate_password("short").is_err());
+        assert!(validate_password("12345678").is_ok());
+        assert!(validate_password(&"a".repeat(129)).is_err());
+        assert!(!verify_password("anything", "not-a-hash"));
+        assert!(!verify_password(
+            "anything",
+            "pbkdf2_sha256$0$c2FsdA$aGFzaA"
+        ));
+        assert!(!verify_password(
+            "anything",
+            "pbkdf2_sha256$210000$c2FsdA$dG9vLXNob3J0"
+        ));
+    }
 }

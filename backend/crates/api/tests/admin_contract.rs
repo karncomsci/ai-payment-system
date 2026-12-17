@@ -1,4 +1,8 @@
-use api::{ApiConfig, admin::provision, app};
+use api::{
+    ApiConfig, GoogleOAuthConfig,
+    admin::{provision, set_admin_password},
+    app,
+};
 use axum::{Router, body::Body};
 use http::{Method, Request, StatusCode, header};
 use http_body_util::BodyExt;
@@ -537,4 +541,189 @@ async fn publishes_versioned_rules_and_preserves_reserved_inventory(pool: PgPool
     .await;
     assert_eq!(original.status, StatusCode::OK);
     assert_eq!(original.body["amount_minor"], 21_500);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn admin_can_sign_in_with_password_after_replacing_generated_credential(pool: PgPool) {
+    let app = app(pool.clone(), ApiConfig::mock_default());
+    let generated = provision(&pool, "password-owner", "OWNER").await.unwrap();
+    set_admin_password(&pool, "password-owner", "fresh-passphrase-42")
+        .await
+        .unwrap();
+
+    for credential in [generated.as_str(), "wrong-passphrase-42"] {
+        let rejected = request(
+            &app,
+            Method::POST,
+            "/api/v1/admin/login",
+            "",
+            "",
+            json!({ "handle": "password-owner", "credential": credential }),
+        )
+        .await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::UNAUTHORIZED,
+            "{}",
+            rejected.body
+        );
+    }
+
+    let accepted = request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/login",
+        "",
+        "",
+        json!({ "handle": "password-owner", "credential": "fresh-passphrase-42" }),
+    )
+    .await;
+    assert_eq!(accepted.status, StatusCode::OK, "{}", accepted.body);
+    assert_eq!(accepted.body["role"], "OWNER");
+    assert!(accepted.cookie.is_some());
+
+    let stored: String =
+        sqlx::query_scalar("SELECT password_hash FROM admin_users WHERE handle = 'password-owner'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(stored.starts_with("pbkdf2_sha256$"));
+    assert!(!stored.contains("fresh-passphrase-42"));
+
+    assert!(
+        set_admin_password(&pool, "missing-admin", "fresh-passphrase-42")
+            .await
+            .is_err()
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn google_oauth_routes_report_availability_and_guard_state(pool: PgPool) {
+    let disabled = app(pool.clone(), ApiConfig::mock_default());
+    let availability = request(
+        &disabled,
+        Method::GET,
+        "/api/v1/admin/oauth/google",
+        "",
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(availability.status, StatusCode::OK);
+    assert_eq!(availability.body, json!({ "enabled": false }));
+
+    let start = disabled
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/admin/oauth/google/start")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::FOUND);
+    assert_eq!(
+        start.headers().get(header::LOCATION).unwrap(),
+        "http://127.0.0.1:3100/admin?login_error=google_unavailable"
+    );
+
+    let callback = disabled
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/admin/oauth/google/callback?code=abc&state=unexpected")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        callback.headers().get(header::LOCATION).unwrap(),
+        "http://127.0.0.1:3100/admin?login_error=google_state"
+    );
+    let cleared = callback
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(cleared.starts_with("admin_oauth_state=; HttpOnly; SameSite=Lax"));
+    assert!(cleared.contains("Path=/api/v1/admin/oauth/google"));
+    assert!(cleared.contains("Max-Age=0"));
+
+    let enabled = app(
+        pool,
+        ApiConfig {
+            google_oauth: Some(GoogleOAuthConfig {
+                client_id: "client-id.apps.googleusercontent.com".into(),
+                client_secret: "server-secret".into(),
+                redirect_uri: "https://shop.example/api/v1/admin/oauth/google/callback".into(),
+                admin_emails: vec![("owner@example.com".into(), "store-owner".into())],
+            }),
+            ..ApiConfig::mock_default()
+        },
+    );
+    let available = request(
+        &enabled,
+        Method::GET,
+        "/api/v1/admin/oauth/google",
+        "",
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(available.body, json!({ "enabled": true }));
+
+    let start = enabled
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/admin/oauth/google/start")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(start.status(), StatusCode::FOUND);
+    let location = start
+        .headers()
+        .get(header::LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(location.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
+    assert!(location.contains("client_id=client-id.apps.googleusercontent.com"));
+    assert!(location.contains(
+        "redirect_uri=https%3A%2F%2Fshop.example%2Fapi%2Fv1%2Fadmin%2Foauth%2Fgoogle%2Fcallback"
+    ));
+    assert!(location.contains("scope=openid+email+profile"));
+    let state_cookie = start
+        .headers()
+        .get(header::SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(state_cookie.starts_with("admin_oauth_state="));
+    assert!(state_cookie.contains("HttpOnly; SameSite=Lax; Path=/api/v1/admin/oauth/google"));
+    let state = state_cookie
+        .split(';')
+        .next()
+        .unwrap()
+        .trim_start_matches("admin_oauth_state=");
+
+    let denied = enabled
+        .oneshot(
+            Request::get(format!(
+                "/api/v1/admin/oauth/google/callback?error=access_denied&state={state}"
+            ))
+            .header(header::COOKIE, format!("admin_oauth_state={state}"))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        denied.headers().get(header::LOCATION).unwrap(),
+        "http://127.0.0.1:3100/admin?login_error=google_denied"
+    );
 }
