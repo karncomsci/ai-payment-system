@@ -454,7 +454,7 @@ export function Storefront() {
                 const quantity = cart?.items.find((item) => item.variant_id === variant.variant_id)?.quantity ?? 0;
                 return <article className="product-card" key={variant.variant_id} data-testid={`variant-${variant.sku}`}>
                   <div className="product-image">
-                    <Image src={`/products/${variant.image_key}.webp`} alt={`${name} · ${color}`}
+                    <Image src={`/products/${variant.image_key}.webp`} alt={`${name} · ${color}`} unoptimized
                       width={560} height={560} sizes="(max-width: 640px) 48vw, (max-width: 1024px) 31vw, 250px" />
                   </div>
                   <div className="product-info">
