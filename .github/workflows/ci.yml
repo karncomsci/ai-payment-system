@@ -15,7 +15,7 @@ env:
 
 jobs:
   mock-stack:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       DATABASE_URL: postgresql://commerce_test:local-test-only@127.0.0.1:5433/commerce_test
     steps:
