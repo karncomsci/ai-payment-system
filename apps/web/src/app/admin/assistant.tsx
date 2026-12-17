@@ -3,42 +3,129 @@
 import { FormEvent, useEffect, useState } from "react";
 
 const providers = {
-  claude_code: "Claude Code",
-  codex: "Codex",
-  google_antigravity: "Google Antigravity",
-};
+  claude_code: {
+    name: "Claude Code",
+    authUrl: "https://claude.ai/login",
+    models: [
+      { value: "sonnet", label: "Claude Sonnet (แนะนำ)" },
+      { value: "opus", label: "Claude Opus" },
+      { value: "haiku", label: "Claude Haiku" },
+    ],
+  },
+  codex: {
+    name: "Codex",
+    authUrl: "https://chatgpt.com/auth/login",
+    models: [
+      { value: "gpt-5-codex", label: "GPT-5 Codex (แนะนำ)" },
+      { value: "gpt-5", label: "GPT-5" },
+      { value: "codex-mini-latest", label: "Codex Mini" },
+    ],
+  },
+  google_antigravity: {
+    name: "Google Antigravity",
+    authUrl: "https://antigravity.google/",
+    models: [
+      { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro (แนะนำ)" },
+      { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
+      { value: "gemini-2.0-flash", label: "Gemini 2.0 Flash" },
+    ],
+  },
+} as const;
 type Provider = keyof typeof providers;
-type Settings = { version: number; provider_order: Provider[]; automatic_fallback: boolean };
+type ProviderModels = Record<Provider, string>;
+type Settings = {
+  version: number;
+  provider_order: Provider[];
+  automatic_fallback: boolean;
+  provider_models: ProviderModels;
+};
 const path = "/api/v1/admin/assistant";
-const ranks = ["ตัวหลัก", "ตัวสำรองลำดับ 1", "ตัวสำรองลำดับ 2"];
+const connectingStorageKey = "saidee:admin-assistant-connecting";
+const providerIds = Object.keys(providers) as Provider[];
+
+function defaultModels(): ProviderModels {
+  return {
+    claude_code: "sonnet",
+    codex: "gpt-5-codex",
+    google_antigravity: "gemini-2.5-pro",
+  };
+}
+
+function readConnecting(): Provider[] {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(connectingStorageKey) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return providerIds.filter((id) => parsed.includes(id));
+  } catch {
+    return [];
+  }
+}
+
+function writeConnecting(ids: Provider[]) {
+  try {
+    window.localStorage.setItem(connectingStorageKey, JSON.stringify(ids));
+  } catch {
+    // The indicator still works for the current page when storage is unavailable.
+  }
+}
 
 export function AdminAssistant({ csrf }: { csrf: string }) {
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [connecting, setConnecting] = useState<Provider[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
+    const timer = window.setTimeout(() => setConnecting(readConnecting()), 0);
     async function load() {
       try {
         const response = await fetch(path, { signal: controller.signal });
         if (!response.ok) throw new Error();
-        setSettings(await response.json());
+        const data = await response.json() as Settings;
+        setSettings({ ...data, provider_models: { ...defaultModels(), ...data.provider_models } });
       } catch {
         if (!controller.signal.aborted) setStatus("โหลดการตั้งค่าไม่ได้");
       }
     }
     void load();
-    return () => controller.abort();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
   }, []);
 
-  function choose(index: number, selected: Provider) {
+  function chooseActive(selected: Provider) {
     setSettings((current) => {
       if (!current) return current;
-      const order = [...current.provider_order];
-      const previous = order.indexOf(selected);
-      [order[previous], order[index]] = [order[index], order[previous]];
-      return { ...current, provider_order: order };
+      return {
+        ...current,
+        provider_order: [selected, ...current.provider_order.filter((id) => id !== selected)],
+      };
+    });
+  }
+
+  function chooseModel(provider: Provider, model: string) {
+    setSettings((current) => current ? {
+      ...current,
+      provider_models: { ...current.provider_models, [provider]: model },
+    } : current);
+  }
+
+  function startConnecting(provider: Provider) {
+    setConnecting((current) => {
+      if (current.includes(provider)) return current;
+      const next = [...current, provider];
+      writeConnecting(next);
+      return next;
+    });
+  }
+
+  function stopConnecting(provider: Provider) {
+    setConnecting((current) => {
+      const next = current.filter((id) => id !== provider);
+      writeConnecting(next);
+      return next;
     });
   }
 
@@ -71,34 +158,89 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
     <section className="panel admin-content">
       <h2>ตั้งค่าผู้ช่วย AI</h2>
       <h3>บัญชี Subscription</h3>
-      <p id="subscription-status">รอยืนยันสิทธิ์จากผู้ให้บริการสำหรับการตอบลูกค้าอัตโนมัติ</p>
-      <ul className="admin-entries">
-        {Object.entries(providers).map(([id, name]) => (
-          <li key={id}>
-            <p>{name} · ยังไม่เชื่อมต่อ</p>
-            <button type="button" className="outline-button" aria-describedby="subscription-status" disabled>
-              เชื่อมบัญชี {name}
-            </button>
-          </li>
-        ))}
-      </ul>
-      <h3>ลำดับผู้ช่วย</h3>
+      <p id="subscription-status">
+        เลือกผู้ช่วยหลักได้ครั้งละหนึ่งเจ้า เลือกโมเดล และกดเชื่อมต่อเพื่อเปิดหน้าลงชื่อเข้าใช้ทางการของผู้ให้บริการ
+        ระบบจะยืนยันสิทธิ์ตอบลูกค้าอัตโนมัติก่อนเปิดใช้งานจริง
+      </p>
       {status && <p role="status">{status}</p>}
       {settings && (
-        <form className="address-form" onSubmit={save}>
-          {settings.provider_order.map((provider, index) => (
-            <label key={ranks[index]}>{ranks[index]}
-              <select className="admin-select" value={provider} onChange={(event) => choose(index, event.target.value as Provider)}>
-                {Object.entries(providers).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-              </select>
-            </label>
-          ))}
+        <form className="address-form assistant-form" onSubmit={save}>
+          <div className="assistant-providers">
+            {providerIds.map((id) => {
+              const provider = providers[id];
+              const active = settings.provider_order[0] === id;
+              const isConnecting = connecting.includes(id);
+              return (
+                <article className={`provider-card${active ? " selected" : ""}`} key={id}>
+                  <div className="provider-head">
+                    <div className="provider-title">
+                      <span
+                        className={`status-dot${isConnecting ? " connecting" : ""}`}
+                        data-testid={`provider-dot-${id}`}
+                        aria-hidden="true"
+                      />
+                      <h3>{provider.name}</h3>
+                    </div>
+                    <span
+                      className={`provider-status${isConnecting ? " connecting" : ""}`}
+                      data-testid={`provider-status-${id}`}
+                      aria-live="polite"
+                    >
+                      {isConnecting ? "กำลังเชื่อมต่อ" : "ยังไม่เชื่อมต่อ"}
+                    </span>
+                  </div>
+                  <label className="provider-radio">
+                    <input
+                      type="radio"
+                      name="active-provider"
+                      value={id}
+                      checked={active}
+                      onChange={() => chooseActive(id)}
+                    />
+                    ใช้ {provider.name} เป็นผู้ช่วยหลัก
+                  </label>
+                  <label>โมเดล {provider.name}
+                    <select
+                      className="admin-select"
+                      value={settings.provider_models[id]}
+                      onChange={(event) => chooseModel(id, event.target.value)}
+                    >
+                      {provider.models.map((model) => (
+                        <option key={model.value} value={model.value}>{model.label}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="provider-actions">
+                    <a
+                      className="outline-button provider-connect"
+                      href={provider.authUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-describedby="subscription-status"
+                      onClick={() => startConnecting(id)}
+                    >
+                      เชื่อมต่อ {provider.name}
+                    </a>
+                    {isConnecting && (
+                      <button
+                        type="button"
+                        className="outline-button"
+                        onClick={() => stopConnecting(id)}
+                      >
+                        ยกเลิกการเชื่อมต่อ
+                      </button>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
           <label className="admin-checkbox">
             <input type="checkbox" checked={settings.automatic_fallback}
               onChange={(event) => setSettings({ ...settings, automatic_fallback: event.target.checked })} />
             สลับอัตโนมัติเมื่อใช้ตัวหลักไม่ได้
           </label>
-          <button type="submit" className="primary-button" disabled={busy}>บันทึกลำดับผู้ช่วย</button>
+          <button type="submit" className="primary-button" disabled={busy}>บันทึกการตั้งค่า</button>
         </form>
       )}
     </section>
