@@ -1,6 +1,6 @@
 # Implementation Plan · เว็บไซต์, Stripe Checkout และการตั้งค่าผู้ช่วย
 
-**Branch** `develop` · **Feature** `001-enable-dual-channel-checkout` · **Revision** 2.0 · **Updated** 2026-12-16
+**Branch** `develop` · **Feature** `001-enable-dual-channel-checkout` · **Revision** 2.1 · **Updated** 2026-12-18
 
 [Feature spec](spec.md) · [Product spec](../../spec.md) · [Research](research.md) · [Data model](data-model.md) · [Quickstart](quickstart.md)
 
@@ -38,9 +38,19 @@ Next.js App Router และ TypeScript strict แสดงผลและ proxy
 
 เกณฑ์ตรวจรับทดสอบการซ่อนเมนูและปฏิเสธ API สำหรับผู้ไม่มีสิทธิ์ การเชื่อมและเลิกเชื่อมผ่าน mock การเชื่อมสองผู้ให้บริการพร้อมกัน การปิดตัวเลือกที่ยังตรวจไม่ได้ การหมดอายุของการเชื่อม และการสลับตัวหลักโดยคง session กับตะกร้าเดิม การเรียกจริงต้องผ่านหลักฐานสิทธิ์และการทดสอบกับบัญชีที่ได้รับอนุญาต โดยไม่มี API key หรือ API credits เป็นทางสำรอง
 
+สถานะที่ตรวจใน local วันที่ 18 ธันวาคม 2026: API ตรวจ `codex login status` ผ่าน `codex_bin_path()`/`codex_cli_logged_in()` เมื่อ `CODEX_AGENT_ENABLED=true` แล้วจึงตั้ง `codex_available`; ทั้ง `GET` และ `PUT /api/v1/admin/assistant` ตอบสถานะนี้จริง ฝั่ง Rust อนุญาตโมเดล Codex เพียง `default` (ไม่ส่ง `-m`) และ `gpt-6.3-astra`, normalize ค่าเก่าที่บันทึกไว้เป็น `default`, และเมื่อ Codex ผ่านการตรวจจะปฏิเสธการบันทึกผู้ช่วยหลักที่ไม่ใช่ Codex พร้อมทำเครื่องหมายผู้ให้บริการอื่นเป็น `Unverified` ที่ runtime เพื่อไม่ให้ถูกนำไปตอบลูกค้าจริง UI แสดง `UNVERIFIED` พร้อมเหตุผลและปิด radio ของ Claude Code/Google Antigravity. ดูเงื่อนไขสิทธิ์ใน [ADR 03](../../docs/DECISIONS.md) ต้องยืนยันสิทธิ์แยกด้วย `CODEX_AUTOMATION_VERIFIED=true` ก่อนเปิดใช้งาน
+
+## New Chat และความต่อเนื่องของ session
+
+- `DELETE /api/v1/chat/messages` ตรวจ session/Origin/CSRF แล้วลบ `chat_messages` และ `session_events` ชนิด `message.delta`/`message.completed` เฉพาะ session นั้นใน transaction เดียว ไม่แตะ session cookie, `carts`, `quotes`, `orders` หรือ `payment_attempts`; เรียกซ้ำหรือส่งซ้ำได้ `{"cleared":true}` และ SSE replay ด้วย `Last-Event-ID` ไม่คืนข้อความที่ลบแล้ว
+- หน้าเว็บมีปุ่ม "ล้างแชท / New Chat" ใน `AssistantWidget` พร้อมยืนยันก่อนล้าง และอัปเดต contract OpenAPI ทั้งสำเนาเผยแพร่และฟีเจอร์
+- Local stack ใช้ HTTPS origin `https://localhost:3443`; Stripe order workflow ต้องตั้ง `STRIPE_CHECKOUT_TEST_ENABLED=true`, `STRIPE_ORDER_TEST_ENABLED=true`, test keys/price และรัน worker คู่กับ API โดยไม่เปลี่ยนค่า production หรือเปิด Live โดยไม่มีอนุมัติ
+
 
 ## โครงสร้างและการย้ายข้อมูล
 
-- `apps/web/src/app/stripe-checkout` เป็นหน้าและหน้า return `backend/crates/api/src/stripe_checkout.rs` ใช้ session และ CSRF เดิม สร้าง Session จำลองโดยใช้ idempotency key ที่ผูกกับ session
+ใช้ migration 0016 ก่อนเริ่ม API รุ่นนี้ หยุด writer รุ่นเก่าระหว่างย้ายเพื่อรักษา cursor ของ SSE ถ้าต้องย้อนแอปให้เก็บคอลัมน์ไว้และหยุดล้างแชทจนตรวจลำดับก่อนเปิด writer ใหม่
+
+- `apps/web/src/app/stripe-checkout` เป็นหน้าและหน้า return `backend/crates/api/src/stripe_checkout.rs` ใช้ session และ CSRF เดิม สร้าง Checkout Session ใน Stripe Test Modeโดยใช้ idempotency key ที่ผูกกับ session
 - งานผูก order อยู่ที่ Rust application, worker, provider adapter และ settling transaction เดิม เพิ่ม migration แบบ forward โดยรักษา order/attempt เก่า แยก mode ต่อ order และห้ามแปลง mock order เป็น Stripe order
-- เก็บงานและผลตรวจ T001–T054 ไว้เพื่ออ้างอิงหลักฐานของรอบเดิม ใช้แผนนี้กับ [Phase 4–5](../phase-4-5.md) เป็นงานปัจจุบัน
+- เก็บงานและผลตรวจ T001–T053 ไว้เพื่ออ้างอิงหลักฐานของรอบเดิม ใช้แผนนี้กับ [Phase 4–5](../phase-4-5.md) เป็นงานปัจจุบัน

@@ -1,8 +1,8 @@
 openapi: 3.1.0
 info:
-  title: Dual-channel mock checkout
-  version: 0.2.0
-  description: Proposed Phase 3 contract. Error codes include FORBIDDEN, STALE_CART, QUOTE_EXPIRED, OUT_OF_STOCK,
+  title: Storefront checkout, Stripe test and LINE fixtures
+  version: 2.1.0
+  description: Storefront contract. Error codes include FORBIDDEN, STALE_CART, QUOTE_EXPIRED, OUT_OF_STOCK,
     CONFIRMATION_REQUIRED and PAYMENT_UNKNOWN.
 servers:
 - url: /api/v1
@@ -203,6 +203,32 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+    delete:
+      operationId: clearChat
+      summary: Clear own chat history and replayable message events without changing cart, session, or orders
+      security:
+      - session: []
+        csrf: []
+      responses:
+        '200':
+          description: Own chat history cleared; repeating the request returns the same result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                properties:
+                  cleared:
+                    type: boolean
+                    enum: [true]
+                required:
+                - cleared
+        default:
+          description: 400 invalid, 401 unauthenticated, 403 forbidden, 429 limited, 5xx unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /events:
     get:
       operationId: events
@@ -293,6 +319,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
   /line/form-session:
+    description: LINE fixture only when enabled.
     post:
       operationId: formSession
       summary: Verify LINE identity and grant, issue restricted form cookie after Origin check
@@ -341,6 +368,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
   /line/mock-checkout:
+    description: LINE fixture only when enabled.
     post:
       operationId: resolveLineMockCheckout
       summary: Verify LINE ID token and ownership before reading a mock link
@@ -696,6 +724,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
   /line/webhook:
+    description: LINE fixture only when enabled.
     post:
       operationId: lineWebhook
       summary: Verify HMAC over unmodified bytes before JSON parsing and durable inbox commit
@@ -856,8 +885,86 @@ paths:
           description: Unknown or unowned session, or integration disabled
         '503':
           description: Test configuration or Stripe unavailable
+  /orders/{order_id}/receipt:
+    parameters:
+      - {name: order_id, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: downloadReceipt
+      security: [{session: []}]
+      responses:
+        '200':
+          description: PDF from the verified paid order snapshot
+          content:
+            application/pdf:
+              schema: {type: string, format: binary}
+        '401': {description: Missing session}
+        '404': {description: Order inaccessible}
+        '409': {description: Order not paid}
+  /orders/{order_id}/receipt/email:
+    parameters:
+      - {name: order_id, in: path, required: true, schema: {type: string, format: uuid}}
+    post:
+      operationId: sendReceipt
+      security: [{session: [], csrf: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              additionalProperties: false
+              properties:
+                email: {type: string, format: email}
+                request_id: {type: string, minLength: 1, maxLength: 128}
+      responses:
+        '200':
+          description: Mock delivery accepted or deduplicated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent, deduplicated]
+                properties:
+                  sent: {const: true}
+                  deduplicated: {type: boolean}
+        '400': {description: Invalid request}
+        '401': {description: Missing session}
+        '403': {description: Invalid origin or CSRF}
+        '404': {description: Order inaccessible}
+        '409': {description: Order not paid}
+        '502': {description: Delivery failed. Offer PDF download.}
+  /admin/assistant:
+    get:
+      operationId: getAssistantSettings
+      security: [{adminSession: []}]
+      responses:
+        '200': {$ref: '#/components/responses/AssistantSettings'}
+        '401': {description: Missing admin session}
+        '403': {description: Requires OWNER}
+    put:
+      operationId: updateAssistantSettings
+      security: [{adminSession: [], csrf: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssistantSettings'}
+      responses:
+        '200': {$ref: '#/components/responses/AssistantSettings'}
+        '400': {description: Invalid provider order or model}
+        '401': {description: Missing admin session}
+        '403': {description: Requires OWNER and valid origin and CSRF}
+        '409': {description: Version conflict}
 components:
+  responses:
+    AssistantSettings:
+      description: Current owner-managed assistant settings
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/AssistantSettings'}
   securitySchemes:
+    adminSession: {type: apiKey, in: cookie, name: admin_session}
     session:
       type: apiKey
       in: cookie
@@ -875,6 +982,28 @@ components:
       in: header
       name: X-Line-Signature
   schemas:
+    AssistantSettings:
+      type: object
+      additionalProperties: false
+      required: [version, provider_order, automatic_fallback, provider_models]
+      properties:
+        version: {type: integer, minimum: 0}
+        codex_available: {type: boolean, readOnly: true, description: Present and true only after entitlement and ChatGPT login checks}
+        automatic_fallback: {type: boolean}
+        provider_order:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          items: {enum: [claude_code, codex, google_antigravity]}
+        provider_models:
+          type: object
+          additionalProperties: false
+          required: [claude_code, codex, google_antigravity]
+          properties:
+            claude_code: {enum: [sonnet, opus, haiku]}
+            codex: {enum: [default, gpt-6.3-astra]}
+            google_antigravity: {enum: [gemini-2.5-pro, gemini-2.5-flash, gemini-2.0-flash]}
     Error:
       type: object
       additionalProperties: false

@@ -13,6 +13,50 @@ import {
 
 type CatalogEntry = { product: Product; variant: Variant };
 
+const ASSISTANT_COLOR_WORDS = [
+  "ดำ", "งาช้าง", "เขียวมอส", "กรมท่า", "เทาหิน", "อิฐ", "ไวน์",
+  "black", "ivory", "moss", "navy", "slate", "clay", "wine",
+];
+
+function assistantClauseTokens(clause: string): string[] {
+  const tokens: string[] = [];
+  let remaining = clause;
+  for (const color of ASSISTANT_COLOR_WORDS) {
+    if (remaining.toLowerCase().includes(color.toLowerCase())) {
+      remaining = remaining.replace(new RegExp(color, "gi"), " ");
+      tokens.push(color);
+    }
+  }
+  remaining = remaining.replace(/สี|ไซซ์/g, " ");
+  for (const token of remaining.split(/\s+/)) {
+    const trimmed = token.trim();
+    if (trimmed && trimmed !== "และ" && trimmed !== "and" && trimmed !== ",") {
+      tokens.push(trimmed);
+    }
+  }
+  if (tokens.length === 0) tokens.push(clause.trim());
+  return tokens;
+}
+
+function assistantClauseMatches(entry: CatalogEntry, clause: string): boolean {
+  const cl = clause.trim().toLowerCase();
+  if (!cl) return false;
+  const fields = [
+    entry.product.name,
+    entry.product.name_en,
+    entry.product.category,
+    entry.variant.color_th,
+    entry.variant.color_en,
+    entry.variant.sku,
+  ];
+  const tokens = assistantClauseTokens(cl);
+  return tokens.every((token) =>
+    /^(xs|s|m|l|xl|xxl)$/.test(token)
+      ? entry.variant.size.toLowerCase() === token
+      : fields.some((field) => field.toLowerCase().includes(token)),
+  );
+}
+
 function recommendCatalog(entries: CatalogEntry[], text: string): CatalogEntry[] {
   const q = text.trim().toLowerCase();
   if (!q) return [];
@@ -38,6 +82,11 @@ function recommendCatalog(entries: CatalogEntry[], text: string): CatalogEntry[]
       .slice(0, 4);
   }
 
+  // Exact black-tee shortcut (keeps existing behavior for the featured product).
+  if (q === "เสื้อดำ" || q === "black tee") {
+    return entries.filter(({ variant }) => variant.sku === "tee-black-m").slice(0, 4);
+  }
+
   let filtered = entries;
   if (maxBaht !== null && Number.isFinite(maxBaht)) {
     filtered = filtered.filter(({ variant }) => variant.price_minor <= maxBaht * 100);
@@ -48,27 +97,27 @@ function recommendCatalog(entries: CatalogEntry[], text: string): CatalogEntry[]
     }
   }
 
-  if (q === "เสื้อดำ" || q === "black tee") {
-    return entries.filter(({ variant }) => variant.sku === "tee-black-m");
-  }
+  // Split into OR clauses on conjunctions/punctuation, then match each clause.
+  const clauses = q
+    .replace(/และ/g, "\n")
+    .replace(/\band\b/g, "\n")
+    .split(/[\n,;、]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const effectiveClauses = clauses.length ? clauses : [q];
 
-  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
-  if (tokens.length === 0) return [];
-  const matches = entries.filter(({ product, variant }) => {
-    const haystack = [
-      product.name,
-      product.name_en,
-      product.category,
-      variant.color_th,
-      variant.color_en,
-      variant.size,
-      variant.sku,
-    ]
-      .join(" ")
-      .toLowerCase();
-    return tokens.some((tok) => haystack.includes(tok));
-  });
-  return matches.slice(0, 4);
+  const seen = new Set<string>();
+  const matches: CatalogEntry[] = [];
+  for (const clause of effectiveClauses) {
+    for (const entry of entries) {
+      if (seen.has(entry.variant.variant_id)) continue;
+      if (assistantClauseMatches(entry, clause)) {
+        seen.add(entry.variant.variant_id);
+        matches.push(entry);
+      }
+    }
+  }
+  return matches.slice(0, 6);
 }
 
 function asksAboutCoupons(text: string): boolean {
@@ -96,6 +145,7 @@ export function AssistantWidget({
   onToggle,
   onDraftChange,
   onSendText,
+  onClearChat,
   onAddToCart,
   onFocusCatalogSearch,
   onSelectCoupon,
@@ -113,6 +163,7 @@ export function AssistantWidget({
   onToggle: (next: boolean) => void;
   onDraftChange: (value: string) => void;
   onSendText: (text: string) => Promise<void>;
+  onClearChat: () => Promise<void>;
   onAddToCart: (variantId: string, nextQty: number) => void;
   onFocusCatalogSearch: (query: string) => void;
   onSelectCoupon: (code: string) => void;
@@ -120,6 +171,7 @@ export function AssistantWidget({
 }) {
   const th = language === "th";
   const [lastQuery, setLastQuery] = useState("");
+  const [clearing, setClearing] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
 
   const catalogEntries = useMemo<CatalogEntry[]>(
@@ -181,6 +233,21 @@ export function AssistantWidget({
     if (!ready || sending) return;
     setLastQuery(promptText);
     await onSendText(promptText);
+  }
+
+  async function handleClearChat() {
+    if (!ready || sending || clearing) return;
+    const ok = window.confirm(
+      th ? "ล้างประวัติแชททั้งหมดและเริ่มสนทนาใหม่?" : "Clear all chat history and start a new conversation?",
+    );
+    if (!ok) return;
+    setClearing(true);
+    try {
+      await onClearChat();
+      setLastQuery("");
+    } finally {
+      setClearing(false);
+    }
   }
 
   if (!isOpen) {
@@ -262,16 +329,30 @@ export function AssistantWidget({
               : "Search items, outfit ideas, budget picks & coupons"}
           </p>
         </div>
-        <button
-          type="button"
-          className="outline-button"
-          data-testid="chat-close"
-          aria-label={th ? "ย่อหน้าต่างแชทผู้ช่วย AI" : "Minimize AI assistant"}
-          onClick={() => onToggle(false)}
-          style={{ padding: "0.25rem 0.6rem", minWidth: "2rem" }}
-        >
-          −
-        </button>
+        <div style={{ display: "flex", gap: "0.3rem", flexShrink: 0 }}>
+          <button
+            type="button"
+            className="outline-button"
+            data-testid="chat-clear"
+            aria-label={th ? "ล้างแชทและเริ่มสนทนาใหม่" : "Clear chat and start a new conversation"}
+            title={th ? "ล้างแชท / เริ่มสนทนาใหม่" : "Clear chat / new conversation"}
+            disabled={!ready || sending || clearing || (chat.length === 0 && !chatDraft)}
+            onClick={() => { void handleClearChat(); }}
+            style={{ padding: "0.25rem 0.55rem", fontSize: "0.78rem" }}
+          >
+            {clearing ? "..." : th ? "ล้างแชท" : "Clear"}
+          </button>
+          <button
+            type="button"
+            className="outline-button"
+            data-testid="chat-close"
+            aria-label={th ? "ย่อหน้าต่างแชทผู้ช่วย AI" : "Minimize AI assistant"}
+            onClick={() => onToggle(false)}
+            style={{ padding: "0.25rem 0.6rem", minWidth: "2rem" }}
+          >
+            −
+          </button>
+        </div>
       </div>
 
       <div

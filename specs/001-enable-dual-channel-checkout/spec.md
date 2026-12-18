@@ -1,6 +1,6 @@
 # Feature Specification · เส้นทางซื้อผ่านเว็บไซต์และ Stripe Checkout
 
-**Feature ID** `001-enable-dual-channel-checkout` · **Revision** 2.0 · **Updated** 2026-12-16
+**Feature ID** `001-enable-dual-channel-checkout` · **Revision** 2.1 · **Updated** 2026-12-18
 
 อ้างอิง [สเปกหลัก](../../spec.md) และ [Constitution](../../.specify/memory/constitution.md) ชื่อโฟลเดอร์เดิมเก็บไว้เพื่อรักษาลิงก์อ้างอิงของงานที่ผ่านมา
 
@@ -26,9 +26,15 @@
 
 Admin เปิดเมนูด้านซ้าย เลือกบัญชี Subscription แยกตามผู้ให้บริการผ่านการลงชื่อเข้าใช้ทางการ เลือกผู้ช่วยหลักได้ครั้งละหนึ่งเจ้า และเลือกโมเดลของแต่ละผู้ให้บริการได้จากหน้าตั้งค่าเดียวกัน การ์ดผู้ให้บริการแต่ละเจ้าจะแสดงปุ่มเชื่อมต่อซึ่งเปิดหน้าลงชื่อเข้าใช้ทางการของผู้ให้บริการในแท็บใหม่ พร้อมจุดสีเขียวและข้อความกำลังเชื่อมต่อระหว่างดำเนินการ เลือกตัวหลัก/สำรองจากการเชื่อมที่ได้สิทธิ์ตอบลูกค้าแล้ว แสดงบัญชีแบบปกปิดและชื่อแพ็กเกจเมื่อผู้ให้บริการยืนยันได้ ผู้เยี่ยมชมแก้ไขไม่ได้ เมื่อสลับผู้ให้บริการต้องรักษา session และตะกร้าเดิม ไม่มี API key หรือ API credits เป็นทางสำรอง
 
+ในงาน local ที่ตรวจแล้ว รองรับ Codex CLI ที่ลงชื่อเข้าใช้บัญชี ChatGPT: API ตรวจ `codex login status` ก่อนรายงาน `codex_available` และเลือกโมเดลได้เฉพาะ `default` (ไม่ส่ง `-m`) กับ `gpt-6.3-astra` โดยค่าเก่าที่ไม่รองรับจะ normalize เป็น `default` เมื่อ Codex ผ่านการตรวจ ผู้ช่วยหลักต้องเป็น Codex และตัวเลือก Claude Code กับ Google Antigravity ต้องแสดง `UNVERIFIED` พร้อมเหตุผลและปิดไม่ให้ตอบลูกค้าจริง (Claude Code จำกัดตามข้อกำหนดผู้ให้บริการ และ Google Antigravity ยังไม่มี adapter/หลักฐานสิทธิ์) ดูเงื่อนไขสิทธิ์ใน [ADR 03](../../docs/DECISIONS.md) ต้องยืนยันสิทธิ์แยกด้วย `CODEX_AUTOMATION_VERIFIED=true` ก่อนเปิดใช้งาน
+
 ### US6 · ขอใบเสร็จ PDF และ Email หลังชำระ
 
 หลัง order สถานะ PAID ลูกค้ากด "พิมพ์ใบเสร็จ" โดยไม่กรอก email จะเปิด PDF ในแท็บใหม่หรือ download ทันที เนื้อหาตรงกับ order และ settlement ไม่มีข้อมูลชำระจริงหรือ URL payment หากกรอก email ใน popup ระบบส่ง email พร้อม PDF แนบภายใน 1 นาที ไม่เก็บ email หลังส่ง หากส่งไม่สำเร็จแจ้งลูกค้าและให้ download PDF แทน ไม่ retry อัตโนมัติ
+
+### US7 · เริ่มแชทใหม่ด้วย New Chat
+
+ลูกค้าในหน้าเว็บกด "ล้างแชท" หรือ New Chat หลังจากยืนยัน ระบบล้างประวัติ `chat_messages` และ event replay ของข้อความ (`message.delta`, `message.completed`) เฉพาะ session/owner ปัจจุบันใน transaction เดียว โดย session cookie ยังใช้ได้และตะกร้า quote order ตลอดจนรายการชำระคงเดิม กดซ้ำหรือส่งคำขอซ้ำได้ผล `{"cleared":true}` เดิม และการเชื่อม SSE ใหม่ด้วย `Last-Event-ID` ต้องไม่คืนข้อความที่ล้างแล้ว
 
 ### Edge Cases
 
@@ -55,23 +61,32 @@ Admin เปิดเมนูด้านซ้าย เลือกบัญ�
 - **E25 email ผิดรูปแบบหรือส่งไม่สำเร็จ** (US6, FR-013) — **Given** ลูกค้ากรอก email ที่ผิดรูปแบบหรือ email server ตอบกลับ error **When** ระบบพยายามส่ง **Then** แจ้งลูกค้าว่าส่งไม่สำเร็จและให้ download PDF แทน ไม่ retry อัตโนมัติ ไม่เก็บ email ไว้
 - **E26 ขอใบเสร็จซ้ำ** (US6, FR-013) — **Given** ลูกค้ากด popup ส่ง email ซ้ำหลายครั้ง **When** ระบบรับคำขอหลายรายการ **Then** ส่ง email ได้ไม่เกินหนึ่งครั้งต่อคำขอ ไม่สร้าง PDF ซ้ำในฐานข้อมูล
 - **Stripe callback และ webhook** — Session ของผู้อื่นต้องถูกปฏิเสธ `checkout.session.completed` ที่ยังไม่ paid ไม่เปลี่ยน order สลิปและ redirect ไม่ถือเป็นหลักฐานการจ่าย ทดสอบ raw body ที่เปลี่ยน ลายเซ็นผิด webhook ซ้ำ ผลสลับลำดับ และยอดที่ไม่ตรง snapshot
+- **E27 ล้างแชทของตัวเอง** — **Given** ลูกค้ามีประวัติแชท ตะกร้า และสถานะ order เดิม **When** กดล้างแชทหรือส่ง `DELETE /api/v1/chat/messages` ซ้ำพร้อมกัน/ภายหลัง **Then** ประวัติและ SSE message event ของ session นั้นถูกล้างทั้งหมด คง session cookie ตะกร้า quote order และรายการชำระ และได้ผล `{"cleared":true}` ทุกครั้ง
+- **E28 ล้างแชทข้าม session/ replay** — **Given** มีลูกค้าสอง session หรือ client เชื่อม SSE ด้วย `Last-Event-ID` เดิม **When** session หนึ่งล้างแชทโดยไม่มี CSRF/Origin หรือพยายามล้างของอีกคน **Then** คำขอไม่มีสิทธิ์ถูกปฏิเสธโดยไม่ลบข้อมูล และ replay หลังล้างต้องไม่คืนข้อความ `message.delta`/`message.completed` ที่ลบแล้ว
 
 ## Requirements
 
 | ID | ข้อกำหนด |
 | --- | --- |
 | FR-001 | แยกสิทธิ์ตาม guest session ตรวจ resource ownership และ CSRF ฝั่ง Rust |
-| FR-002–005 | ใช้ session, catalog, inventory, cart version และเครื่องมือ MCP ที่ตรวจสิทธิ์แล้วสำหรับผู้ช่วย AI |
-| FR-006–008 | Rust ออก immutable quote และ commit consent, order, reservation, intent และ outbox หลังลูกค้ากดยืนยัน |
+| FR-002 | Rust อ่าน catalog ราคาและสต็อกตาม SKU สี และขนาด |
+| FR-003 | ผูกตะกร้ากับ session และตรวจ expected_version เมื่อแก้ไข |
+| FR-004 | ตรวจ schema กับสิทธิ์เครื่องมือ MCP แยกสิทธิ์ worker จากผู้ช่วย |
+| FR-005 | ผู้ช่วยเสนอเฉพาะคำสั่งที่อนุญาต พิมพ์ยืนยันแสดงปุ่มเท่านั้น |
+| FR-006 | Rust ออก immutable quote ตรวจเจ้าของ รุ่น และอายุก่อนยืนยัน |
+| FR-007 | เมื่อกดยืนยัน บันทึก consent, order, reservation, intent และ outbox ใน transaction เดียว |
+| FR-008 | หลัง commit จึงสร้างรายการชำระ ใช้ key เดิมเมื่อ retry และไม่เปิดซ้อนเมื่อเปลี่ยนวิธี |
 | FR-009 | แสดงสถานะที่ตรวจสอบแล้วผ่าน API/SSE และข้อมูลการชำระที่ตรงกับ order |
 | FR-010 | เปลี่ยน payment เป็น SUCCEEDED และ order เป็น PAID พร้อมตัดสต็อกและบันทึก outbox หนึ่งครั้ง |
 | FR-011 | ใช้ Embedded Form, one-time payment และพารามิเตอร์ Checkout Studio ตามคู่มือ Stripe โดยต้องส่ง JSON client secret, mount และ confirm ได้ใน iframe ตาม style ที่กำหนด |
 | FR-012 | Admin เท่านั้นที่เชื่อมบัญชี Subscription และเลือกตัวให้บริการที่มีสิทธิ์ใช้ตอบลูกค้า |
 | FR-013 | สร้างใบเสร็จ PDF ฝั่งเซิร์ฟเวอร์จาก order snapshot และ settlement ที่ตรวจสอบแล้ว และส่งทาง email โดยไม่เก็บ email หลังส่ง |
+| FR-014 | `DELETE /api/v1/chat/messages` ตรวจ session/Origin/CSRF แล้วล้าง `chat_messages` และ `session_events` ชนิด `message.delta`/`message.completed` เฉพาะเจ้าของใน transaction เดียว โดยไม่เปลี่ยน session cookie ตะกร้า quote order หรือ payment และ replay ต้องไม่คืนข้อความที่ล้างแล้ว |
 
 ## Acceptance
 
 - Mock Payment Link และ PromptPay QR ผ่าน E2E โดยไม่มี credentials จริง ยืนยันพร้อมกันและผลซ้ำต้องไม่สร้างรายการหรือตัดสต็อกซ้ำ
 - Stripe test form ส่ง JSON client secret, mount และ confirm ได้ใน iframe ด้วย style ที่กำหนด ทดสอบผลสำเร็จและปฏิเสธกับ Stripe test account ก่อนรายงานว่าผ่านจริง
 - เมื่อเชื่อมกับ order workflow ให้พิสูจน์ signed webhook, inquiry, ยอดไม่ตรง, timeout, late payment และ stock settlement ตามข้อ 8 ของสเปกหลัก
+- หน้า Admin แสดง Codex เชื่อมต่อเมื่อยืนยันสิทธิ์และ `codex login status` ผ่านและบันทึก/อ่านกลับค่าโมเดล `default` หรือ `gpt-6.3-astra` ได้; ตัวเลือกที่ยังไม่ผ่านตรวจแสดง `UNVERIFIED` พร้อมเหตุผลและไม่ถูกใช้ตอบลูกค้าจริง; New Chat ล้างเฉพาะแชทของเจ้าของโดยคงตะกร้า/session และ replay ไม่คืนข้อความ ดูเงื่อนไขสิทธิ์ใน [ADR 03](../../docs/DECISIONS.md) ต้องยืนยันสิทธิ์แยกด้วย `CODEX_AUTOMATION_VERIFIED=true` ก่อนเปิดใช้งาน
 - โมเดลข้อมูลและสัญญาอยู่ใน [data model](data-model.md) และ [HTTP API](contracts/openapi.yaml) วิธีทดสอบอยู่ใน [quickstart](quickstart.md)

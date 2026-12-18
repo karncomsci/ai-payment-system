@@ -133,6 +133,7 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .status-dot.connecting { background: #16a34a; box-shadow: 0 0 0 3px rgba(22, 163, 74, .16); }
 .provider-status { color: var(--soft); font-size: .85rem; }
 .provider-status.connecting { color: #166534; font-weight: 650; }
+.provider-reason { margin: 0; color: #6b5a1f; font-size: .82rem; line-height: 1.45; }
 .provider-radio { display: flex; align-items: center; gap: 8px; min-height: 46px; font-weight: 650; }
 .address-form .provider-radio input { display: inline; width: auto; min-height: auto; margin: 0; }
 .provider-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

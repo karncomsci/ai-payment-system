@@ -368,7 +368,7 @@ async fn changes_mock_agent_order_and_falls_back_only_when_enabled(pool: PgPool)
             "automatic_fallback": fallback,
             "provider_models": {
                 "claude_code": "opus",
-                "codex": "gpt-5",
+                "codex": "gpt-6.3-astra",
                 "google_antigravity": "gemini-2.5-flash",
             },
         })
@@ -447,6 +447,98 @@ async fn changes_mock_agent_order_and_falls_back_only_when_enabled(pool: PgPool)
     )
     .await;
     assert_eq!(tickets.body["tickets"].as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn verified_codex_is_reported_locked_as_primary_and_normalizes_legacy_models(pool: PgPool) {
+    let app = app(
+        pool.clone(),
+        ApiConfig {
+            codex_agent_enabled: true,
+            mock_quota_exhausted: true,
+            ..ApiConfig::mock_default()
+        },
+    );
+    let owner = login(&pool, &app, "assistant-owner", "OWNER").await;
+    let loaded = request(
+        &app,
+        Method::GET,
+        "/api/v1/admin/assistant",
+        &owner.cookie,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(loaded.status, StatusCode::OK, "{}", loaded.body);
+    assert_eq!(loaded.body["version"], 0);
+    assert_eq!(loaded.body["provider_order"][0], "codex");
+    assert_eq!(loaded.body["codex_available"], true);
+    assert_eq!(loaded.body["provider_models"]["codex"], "default");
+
+    let settings = |version, primary, codex_model| {
+        json!({
+            "version": version,
+            "provider_order": [primary, if primary == "codex" { "claude_code" } else { "codex" }, "google_antigravity"],
+            "automatic_fallback": false,
+            "provider_models": {
+                "claude_code": "sonnet",
+                "codex": codex_model,
+                "google_antigravity": "gemini-2.5-pro",
+            },
+        })
+    };
+    for (primary, model) in [("claude_code", "default"), ("codex", "gpt-5-codex")] {
+        let rejected = request(
+            &app,
+            Method::PUT,
+            "/api/v1/admin/assistant",
+            &owner.cookie,
+            &owner.csrf,
+            settings(0, primary, model),
+        )
+        .await;
+        assert_eq!(
+            rejected.status,
+            StatusCode::BAD_REQUEST,
+            "{}",
+            rejected.body
+        );
+    }
+
+    let saved = request(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/assistant",
+        &owner.cookie,
+        &owner.csrf,
+        settings(0, "codex", "gpt-6.3-astra"),
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    assert_eq!(saved.body["version"], 1);
+    assert_eq!(saved.body["codex_available"], true);
+    assert_eq!(saved.body["provider_models"]["codex"], "gpt-6.3-astra");
+
+    sqlx::query(
+        "UPDATE mock_assistant_settings
+         SET provider_models = jsonb_set(provider_models, '{codex}', '\"gpt-5-codex\"')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let normalized = request(
+        &app,
+        Method::GET,
+        "/api/v1/admin/assistant",
+        &owner.cookie,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(normalized.status, StatusCode::OK, "{}", normalized.body);
+    assert_eq!(normalized.body["version"], 1);
+    assert_eq!(normalized.body["codex_available"], true);
+    assert_eq!(normalized.body["provider_models"]["codex"], "default");
 }
 
 #[sqlx::test(migrations = "../../migrations")]

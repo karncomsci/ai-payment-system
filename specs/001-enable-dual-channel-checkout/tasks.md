@@ -1,24 +1,15 @@
----
-description: "งานพัฒนาและตรวจรับเส้นทางซื้อแรกผ่าน Website และ LINE OA"
----
+# งานตรวจรับเว็บไซต์และ Stripe · Revision 2.1
 
-# Tasks — เส้นทางซื้อแรกผ่าน Website และ LINE OA
+เกณฑ์ปัจจุบันใช้ [feature spec](spec.md) และ [ตารางตรวจรับ](../../docs/TEST_PLAN.md) ร่วมกับ [Phase 4–5](../phase-4-5.md) ตัวเลข FR และ US ของ T001–T053 เป็นประวัติรุ่น 1.1 เท่านั้น ให้ใช้ตารางตรวจรับสำหรับ mapping ปัจจุบัน เก็บ LINE fixtures เป็น regression แยก ยกเลิก LINE OA จริง T048–T049 แล้ว
 
-รายการ T001–T054 ด้านล่างเป็นหลักฐานของขอบเขตฉบับ 1.1 งานปัจจุบันและเกณฑ์ตรวจรับให้ใช้ [สเปกฉบับ 2.0](spec.md), [แผนล่าสุด](plan.md) และ [Phase 4–5](../phase-4-5.md)
-
-## วิธีใช้งาน
-
-- พาธงานเริ่มจากราก repository ส่วนลิงก์เอกสารอ้างอิงเริ่มจากโฟลเดอร์ฟีเจอร์ เลข Phase ในไฟล์นี้ใช้จัดกลุ่มงาน เป้าหมายส่งมอบคือ Phase 3 ตามสเปกหลัก
-- **ก่อน** ระบุงานที่ต้องเสร็จโดยตรง รวมเงื่อนไขของงานเหล่านั้นด้วย **รองรับ** อ้าง FR, SC และรหัส Given/When/Then ใน feature spec
-- [P] ทำพร้อมงานอิสระได้หลังงานก่อนหน้าครบ [US1]–[US3] ระบุเส้นทาง P1 งานเขียนเทสต์ก่อนพัฒนาให้ยืนยันว่าเทสต์จับพฤติกรรมที่ขาดได้ก่อน แล้วรันให้ผ่านในงานพัฒนาและจุดตรวจของชุดนั้น
-- ทุกงานใช้ Mock Mode บันทึกผลจริงใน `docs/PROGRESS.md` เมื่อจบชุด หากติดสิทธิ์หรือยังไม่รันให้ระบุเหตุผลและเว้น checkbox ไว้
+[P] ทำพร้อมงานอิสระได้หลังงานก่อนหน้าครบ ช่องว่างคือยังขาดงานหรือหลักฐาน แยก mock จาก Stripe Test Mode บันทึกผลใน docs/PROGRESS.md
 
 ## Phase 1 — Setup และเอกสารก่อนพัฒนา
 
 เป้าหมายคือกำหนดขอบเขตที่ทดสอบได้และเริ่มระบบจำลองได้โดยไม่ใช้บัญชีจริง
 
 - [X] T001 ระบุวิธีส่งต่องาน Claude Code, Codex และ Gemini CLI ใน `docs/PROGRESS.md` พร้อมงานค้าง ไฟล์เปลี่ยน ผลตรวจและขั้นถัดไป ตรวจ `git rev-parse --show-toplevel` รักษาประวัติเดิม หากไม่มี repo ให้เริ่ม Git ที่รากโครงการ สร้าง `.gitignore` ก่อนเพิ่มไฟล์ กำหนดขอบเขต Phase 0–3 ลำดับส่งมอบ และตารางหลักฐาน ใน `docs/PRD.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/TEST_PLAN.md`, `docs/PROGRESS.md` · **ก่อน** ไม่มี · **รองรับ** FR-001 · **ตรวจ** ใช้ `git check-ignore -v` ตรวจ `.env`, `.env.local`, `target/`, `node_modules/`, `.next/` และตรวจว่า `.env.example` กับ lockfiles ไม่ถูกละเว้น ตรวจพบ –, –, – และ E01–E22 ครบ มีช่องผล fixtures กับ LINE จริงแยกกัน
-- [X] T002 [P] สำรวจ LINE OA ทดสอบ สิทธิ์ Messaging API, LINE Login/LIFF, reply/push และ HTTPS สำหรับ webhook ฟอร์มและลิงก์ TEST ระบุพร้อมหรือขาดพร้อมผู้ประสานงานใน `docs/SECURITY.md` โดยไม่บันทึกค่าลับ หากขาดให้เดินงานจำลองต่อและตรวจจริงใน T048 บันทึกขอบเขตความเชื่อถือ threat model การปกปิดข้อมูลและข้อห้าม Live ใน `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/PAYSO_INTEGRATION.md` · **ก่อน** T001 · **รองรับ** FR-003 FR-009 · **ตรวจ** ตรวจเส้นทางปลอมผู้ใช้ ส่งซ้ำและจ่ายผิดยอดได้ มีหลักฐานหรือ UNVERIFIED ราย capability ตาม spec.md ข้อ 8
+- [X] T002 [P] สำรวจ LINE OA ทดสอบ สิทธิ์ Messaging API, LINE Login/LIFF, reply/push และ HTTPS สำหรับ webhook ฟอร์มและลิงก์ TEST ระบุพร้อมหรือขาดพร้อมผู้ประสานงานใน `docs/SECURITY.md` โดยไม่บันทึกค่าลับ หากขาดให้เดินงานจำลองต่อและใช้ LINE fixtures (T045–T047) บันทึกขอบเขตความเชื่อถือ threat model การปกปิดข้อมูลและข้อห้าม Live ใน `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `docs/PAYSO_INTEGRATION.md` · **ก่อน** T001 · **รองรับ** FR-003 FR-009 · **ตรวจ** ตรวจเส้นทางปลอมผู้ใช้ ส่งซ้ำและจ่ายผิดยอดได้ มีหลักฐานหรือ UNVERIFIED ราย capability ตาม spec.md ข้อ 8
 - [X] T003 [P] บันทึกตารางสิทธิ์ Claude, Codex และ Gemini ใน `docs/DECISIONS.md` แยก login สำหรับพัฒนา การใช้ MCP จำลอง และสิทธิ์ตอบลูกค้าอัตโนมัติผ่าน subscription พร้อมหลักฐานหรือ UNVERIFIED ตรวจเอกสารทางการตาม research.md บันทึกเวอร์ชันที่เข้ากันได้ของ stack และ MCP พร้อมโครงสร้าง repo เผยแพร่ OpenAPI จากต้นฉบับฟีเจอร์ ใน `docs/DECISIONS.md`, `contracts/openapi.yaml` · **ก่อน** T001 · **รองรับ** FR-005 FR-007 · **ตรวจ** มีแหล่งและวันที่ตรวจ ลินต์สัญญาผ่านครบ 18 operations ตรงต้นฉบับ ห้ามตรึงเวอร์ชันที่เดา
 - [X] T004 [P] ทำต้นแบบกดได้ใน `design-system/prototype.html` ใช้ข้อมูลสมมติทั้งเว็บ Link, QR และ LINE ผ่านฟอร์มจำลอง กำหนดรูปแบบมือถือ ไทย/อังกฤษ focus สถานะจ่าย TEST และข้อผิดพลาด ใน `design-system/MASTER.md` · **ก่อน** T001 · **รองรับ** FR-007 · **ตรวจ** ลองกดจากตะกร้าผ่านยอด 215 บาทและการยืนยันถึงผลสำเร็จหรือหมดอายุโดยไม่ส่งข้อมูลจริง บันทึกผลและแก้ปัญหาที่ขวางการซื้อก่อน T006 ทบทวนแบบที่ 360–1440 px ครบห้าขนาดตาม quickstart พร้อมคำแนะนำ QR เครื่องเดียว
 - [X] T005 [P] ตั้ง Rust workspace ตามแผน พร้อม API, worker, MCP binary, shared crates และการตั้งค่า mock ใน `backend/Cargo.toml`, `backend/Cargo.lock`, `backend/crates/` · **ก่อน** T002, T003, T004 · **รองรับ** FR-005 FR-009 · **ตรวจ** cargo check --workspace --locked ผ่านและการตั้งค่า Live ในชุดทดสอบทำให้เริ่มไม่ได้
@@ -82,45 +73,40 @@ description: "งานพัฒนาและตรวจรับเส้น
 - [x] T036 [US2] ต่อปุ่ม QR กับ action ที่ถูกวิธี แสดง QR จำลองที่โอนเงินจริงไม่ได้และปุ่มสลับวิธีพร้อมยืนยันใหม่ ใน `apps/web/src/components/PromptPayCard.tsx`, `apps/web/src/components/PaymentCard.tsx`, `apps/web/src/components/QuoteReview.tsx` · **ก่อน** T035 · **รองรับ** FR-007 FR-009 E17 · **ตรวจ** เลือกเฉย ๆ ไม่มีการจอง เปลี่ยนแล้วซ่อน artifact เก่า ส่งคำสั่งล่าสุดเท่านั้น ยอดคงเดิม
 - [x] T037 [US2] จำลองโควตาหมดหลังแก้ตะกร้า ตรวจว่าไม่ส่งคำสั่งซ้ำและยังเป็นเจ้าของเดิม แล้ว รัน QR ทั้งเส้นทางและเปลี่ยน Link ↔ QR รวมเปิดอีกแท็บกดซ้ำ ใน `tests/e2e/web-link.spec.ts`, `tests/e2e/web-qr.spec.ts`, `tests/e2e/change-method.spec.ts` · **ก่อน** T036 · **รองรับ** FR-005 FR-006 FR-007 E17 E18 E19 · **ตรวจ** T033 ผ่าน ผล 215 บาท PAID ขาย 2 เหลือ 3 จอง 0 สลับสำเร็จสร้างเพียงหนึ่ง intent ใหม่ต่อการยืนยันรุ่นใหม่ รัน Link ซ้ำและตรวจ เต็มรูปแบบ ต้องเห็นทั้ง Payment Link และ PromptPay QR บน quote เดียวก่อนกด แนบ trace ปกติตาม quickstart.md ด้วย correlation ID แสดงเวลา commit ก่อน MCP create_promptpay_qr 1 ครั้งต่อการยืนยันใหม่ของเส้นทางหลัก อีกวิธี 0 ครั้ง และ provider create 1 ครั้ง
 
-## Phase 5 — US3 · LINE OA Payment Link (P1)
+## Phase 5 — LINE fixtures · LINE OA Payment Link (P1)
 
 ใช้แชทหนึ่งต่อหนึ่งตั้งแต่ค้นหาจนกลับมาตรวจสถานะบนมือถือ แยกการตรวจ – ด้วย fixtures และการตรวจบน LINE OA จริง ห้ามใช้ผลชุดหนึ่งแทนอีกชุด
 
 ### งานทดสอบก่อนพัฒนา
 
-- [X] T038 [P] [US7] สร้าง fixtures ลงนามด้วย secret ทดสอบและเขียน contract tests lineWebhook ทั้ง batch ว่าง ผสม event เก่าใหม่ ลายเซ็นผิด และ raw body เปลี่ยนช่องว่าง ใน `backend/crates/api/tests/line_webhook.rs`, `backend/crates/api/tests/fixtures/line/` · **ก่อน** T032 · **รองรับ** FR-003 FR-008 E08 E10 · **ตรวจ** ตรวจ 401 ก่อน parse หาก MAC ผิด ไม่มีงานจากกลุ่มหรือ destination ผิด และ 5xx เมื่อเก็บ inbox ไม่สำเร็จ
-- [X] T039 [P] [US7] เขียน contract tests formSession, address และ resolveLineMockCheckout สำหรับ grant และ ID token ทดสอบ ใน `backend/crates/api/tests/line_form.rs` · **ก่อน** T032 · **รองรับ** FR-003 FR-004 E05 E08 · **ตรวจ** ปฏิเสธ URL เดี่ยว sub อื่น audience ผิด อายุเกิน ใช้ซ้ำและตะกร้าคนละรุ่น ตรวจว่า formSession คืน cart_id พร้อม csrf_token ปฏิเสธ cart_id สลับ ตรวจกรณีเจ้าของเปิดลิงก์หลังใช้ grant แล้วและผู้อื่นเปิด URL เดียวกันไม่ได้
-- [X] T040 [P] [US7] เขียน test จำลอง reply ล้มเหลว push timeout ขอรับซ้ำ และลิงก์หมดอายุ ใน `backend/crates/worker/tests/line_delivery.rs` · **ก่อน** T032 · **รองรับ** FR-006 FR-008 · **ตรวจ** ตรวจ URL เดิมรายไบต์ จำนวน provider create คงเดิมและไม่มี URL เมื่อหมดอายุ
+- [X] T038 [P] [LINE-fixture] สร้าง fixtures ลงนามด้วย secret ทดสอบและเขียน contract tests lineWebhook ทั้ง batch ว่าง ผสม event เก่าใหม่ ลายเซ็นผิด และ raw body เปลี่ยนช่องว่าง ใน `backend/crates/api/tests/line_webhook.rs`, `backend/crates/api/tests/fixtures/line/` · **ก่อน** T032 · **รองรับ** FR-003 FR-008 E08 E10 · **ตรวจ** ตรวจ 401 ก่อน parse หาก MAC ผิด ไม่มีงานจากกลุ่มหรือ destination ผิด และ 5xx เมื่อเก็บ inbox ไม่สำเร็จ
+- [X] T039 [P] [LINE-fixture] เขียน contract tests formSession, address และ resolveLineMockCheckout สำหรับ grant และ ID token ทดสอบ ใน `backend/crates/api/tests/line_form.rs` · **ก่อน** T032 · **รองรับ** FR-003 FR-004 E05 E08 · **ตรวจ** ปฏิเสธ URL เดี่ยว sub อื่น audience ผิด อายุเกิน ใช้ซ้ำและตะกร้าคนละรุ่น ตรวจว่า formSession คืน cart_id พร้อม csrf_token ปฏิเสธ cart_id สลับ ตรวจกรณีเจ้าของเปิดลิงก์หลังใช้ grant แล้วและผู้อื่นเปิด URL เดียวกันไม่ได้
+- [X] T040 [P] [LINE-fixture] เขียน test จำลอง reply ล้มเหลว push timeout ขอรับซ้ำ และลิงก์หมดอายุ ใน `backend/crates/worker/tests/line_delivery.rs` · **ก่อน** T032 · **รองรับ** FR-006 FR-008 · **ตรวจ** ตรวจ URL เดิมรายไบต์ จำนวน provider create คงเดิมและไม่มี URL เมื่อหมดอายุ
 
 ### งานพัฒนาและเชื่อมต่อ
 
-- [X] T041 [US7] ตรวจ X-Line-Signature ด้วย HMAC-SHA256 จาก raw bytes และ channel secret เทียบ Base64 ที่ถอดแล้วแบบ constant time ก่อน JSON ตรวจ destination และ source.userId บันทึก inbox พร้อมงานก่อนตอบ 2xx ใน `backend/crates/api/src/line_webhook.rs`, `backend/crates/worker/src/line_inbox.rs` ตาม [data-model.md](data-model.md) `line_inbox.destination`, `line_inbox.webhookEventId`, `line_inbox.state` · **ก่อน** T038, T039, T040 · **รองรับ** FR-003 FR-008 · **ตรวจ** T038 ผ่าน webhookEventId ซ้ำใน OA เดียวมีงานเดียวแม้ redelivery flag เป็นเท็จ
-- [X] T042 [US7] ทำฟอร์ม LIFF ตรวจ ID token ฝั่ง server ทั้ง issuer, audience, expiry และ sub เทียบผู้ส่งจริง แลก grant ครั้งเดียวเป็น session จำกัดสิทธิ์ คืน cart_id ของ grant และ csrf_token ตรวจ cart_id กับรุ่นที่ผูกก่อนบันทึก ทำ resolveLineMockCheckout ตาม channels.md แยกสิทธิ์เปิดลิงก์ด้วย LINE ID token ของเจ้าของ ใน `backend/crates/api/src/line_checkout.rs`, `apps/web/src/app/mock/checkout/page.tsx`, `backend/crates/api/src/line_form.rs`, `apps/web/src/app/line/address/page.tsx` ตาม [data-model.md](data-model.md) `form_grants.cart`, `form_grants.owner`, `form_grants.token_hash`, `form_grants.used_at`, `form_grants.expires_at` · **ก่อน** T041 · **รองรับ** FR-003 FR-004 E08 · **ตรวจ** T039 ผ่าน เก็บเฉพาะที่อยู่จำเป็น คืน address_ref ไปตะกร้า LINE เดิม ไม่ส่ง PII เข้า AI
-- [X] T043 [US7] เชื่อม AI กับบริการร่วม ส่ง quote และปุ่ม postback ด้วย action_ref ตรวจผู้ส่ง session ช่องทาง รุ่น quote ตะกร้า อายุและ LINK เท่านั้น ใน `backend/crates/worker/src/line_chat.rs` ตาม [data-model.md](data-model.md) `confirmation_actions.session`, `confirmation_actions.owner`, `confirmation_actions.channel`, `confirmation_actions.quote`, `confirmation_actions.version`, `confirmation_actions.method` · **ก่อน** T042 · **รองรับ** FR-001 FR-004 FR-005 E05 E07 E08 E10 · **ตรวจ** ทดสอบผู้ใช้อื่น ปุ่มหมดอายุ ขอ QR และพิมพ์ยืนยันไม่สร้างรายการ การกดถูกต้องเรียก MCP หลัง commit
-- [X] T044 [US7] ทำ reply ครั้งเดียวและ push ตามสิทธิ์ แยก retry ข้อความจาก create job ตรวจสถานะก่อนส่ง ใช้ retry key เดิมสำหรับ push เดิมเมื่อรองรับ ใน `backend/crates/infrastructure/src/line_client.rs`, `backend/crates/worker/src/line_delivery.rs` ตาม [data-model.md](data-model.md) `outbox_jobs.kind`, `outbox_jobs.business_key`, `outbox_jobs.attempts`, `outbox_jobs.next_run_at` · **ก่อน** T043 · **รองรับ** FR-006 FR-008 E11 · **ตรวจ** T040 ผ่าน ส่งเฉพาะ URL เดิมที่ยังใช้ได้ หากหมดอายุแจ้งเลขและสถานะ หากจ่ายแล้วแจ้งผล UNKNOWN ให้ inquiry ไม่มีสิทธิ์สร้าง payment
+- [X] T041 [LINE-fixture] ตรวจ X-Line-Signature ด้วย HMAC-SHA256 จาก raw bytes และ channel secret เทียบ Base64 ที่ถอดแล้วแบบ constant time ก่อน JSON ตรวจ destination และ source.userId บันทึก inbox พร้อมงานก่อนตอบ 2xx ใน `backend/crates/api/src/line_webhook.rs`, `backend/crates/worker/src/line_inbox.rs` ตาม [data-model.md](data-model.md) `line_inbox.destination`, `line_inbox.webhookEventId`, `line_inbox.state` · **ก่อน** T038, T039, T040 · **รองรับ** FR-003 FR-008 · **ตรวจ** T038 ผ่าน webhookEventId ซ้ำใน OA เดียวมีงานเดียวแม้ redelivery flag เป็นเท็จ
+- [X] T042 [LINE-fixture] ทำฟอร์ม LIFF ตรวจ ID token ฝั่ง server ทั้ง issuer, audience, expiry และ sub เทียบผู้ส่งจริง แลก grant ครั้งเดียวเป็น session จำกัดสิทธิ์ คืน cart_id ของ grant และ csrf_token ตรวจ cart_id กับรุ่นที่ผูกก่อนบันทึก ทำ resolveLineMockCheckout ตาม channels.md แยกสิทธิ์เปิดลิงก์ด้วย LINE ID token ของเจ้าของ ใน `backend/crates/api/src/line_checkout.rs`, `apps/web/src/app/mock/checkout/page.tsx`, `backend/crates/api/src/line_form.rs`, `apps/web/src/app/line/address/page.tsx` ตาม [data-model.md](data-model.md) `form_grants.cart`, `form_grants.owner`, `form_grants.token_hash`, `form_grants.used_at`, `form_grants.expires_at` · **ก่อน** T041 · **รองรับ** FR-003 FR-004 E08 · **ตรวจ** T039 ผ่าน เก็บเฉพาะที่อยู่จำเป็น คืน address_ref ไปตะกร้า LINE เดิม ไม่ส่ง PII เข้า AI
+- [X] T043 [LINE-fixture] เชื่อม AI กับบริการร่วม ส่ง quote และปุ่ม postback ด้วย action_ref ตรวจผู้ส่ง session ช่องทาง รุ่น quote ตะกร้า อายุและ LINK เท่านั้น ใน `backend/crates/worker/src/line_chat.rs` ตาม [data-model.md](data-model.md) `confirmation_actions.session`, `confirmation_actions.owner`, `confirmation_actions.channel`, `confirmation_actions.quote`, `confirmation_actions.version`, `confirmation_actions.method` · **ก่อน** T042 · **รองรับ** FR-001 FR-004 FR-005 E05 E07 E08 E10 · **ตรวจ** ทดสอบผู้ใช้อื่น ปุ่มหมดอายุ ขอ QR และพิมพ์ยืนยันไม่สร้างรายการ การกดถูกต้องเรียก MCP หลัง commit
+- [X] T044 [LINE-fixture] ทำ reply ครั้งเดียวและ push ตามสิทธิ์ แยก retry ข้อความจาก create job ตรวจสถานะก่อนส่ง ใช้ retry key เดิมสำหรับ push เดิมเมื่อรองรับ ใน `backend/crates/infrastructure/src/line_client.rs`, `backend/crates/worker/src/line_delivery.rs` ตาม [data-model.md](data-model.md) `outbox_jobs.kind`, `outbox_jobs.business_key`, `outbox_jobs.attempts`, `outbox_jobs.next_run_at` · **ก่อน** T043 · **รองรับ** FR-006 FR-008 E11 · **ตรวจ** T040 ผ่าน ส่งเฉพาะ URL เดิมที่ยังใช้ได้ หากหมดอายุแจ้งเลขและสถานะ หากจ่ายแล้วแจ้งผล UNKNOWN ให้ inquiry ไม่มีสิทธิ์สร้าง payment
 
 ### LINE fixtures — local/CI
 
-- [X] T045 [US7] ยิง webhook เดิมพร้อมกันและหลัง restart แล้วส่ง event ID ใหม่จากปุ่มเดิม ใน `backend/crates/worker/tests/line_redelivery.rs` · **ก่อน** T044 · **รองรับ** FR-006 FR-008 E02 · **ตรวจ** event เดิมมี inbox เดียว ปุ่มเดิมต่าง event ได้ order, reservation, intent, key และ provider create อย่างละหนึ่ง
-- [X] T046 [US7] บังคับส่ง Payment Link ครั้งแรกล้มเหลวแล้ว retry และขอลิงก์ในห้องเดิม ทดสอบอีกครั้งหลังหมดอายุ ใน `backend/crates/worker/tests/line_delivery.rs` · **ก่อน** T044 · **รองรับ** FR-008 · **ตรวจ** URL ที่ยังใช้ได้ตรงทุกไบต์ order/intent และยอดจองเดิม จำนวน create ไม่เพิ่ม หลังหมดอายุไม่มี URL หรือรายการใหม่
-- [X] T047 [US7] จำลองโควตาหมดหลังแก้ตะกร้า ตรวจว่าไม่ส่งคำสั่งซ้ำและยังเป็นเจ้าของเดิม แล้ว รัน – ด้วย webhook และ delivery fixtures รวมฟอร์มและเปิด mock checkout บน mobile viewport โดยไม่ใช้ LINE credentials ใน `tests/e2e/line-fixtures.spec.ts`, `docs/PROGRESS.md` · **ก่อน** T045, T046 · **รองรับ** FR-005 FR-008 FR-009 · **ตรวจ** บันทึกหัวข้อ LINE fixtures พร้อมผล T038–T046 แยกจากมือถือจริง เห็น 215 บาท PAID เลขเดิม ขาย 2 เหลือ 3 จอง 0 ส่งต่อ URL ให้ LINE user อื่นต้องไม่เห็นข้อมูลหรือจ่ายได้ และไม่สร้างรายการเพิ่ม แนบ trace ปกติตาม quickstart.md ด้วย correlation ID แสดงเวลา commit ก่อน MCP create_payment_link 1 ครั้งต่อการยืนยันใหม่ของเส้นทางหลัก อีกวิธี 0 ครั้ง และ provider create 1 ครั้ง
-
-### LINE OA จริง — ช่องทางทดสอบที่ได้รับอนุญาต
-
-- [ ] T048 [US7] ทบทวนรายการความพร้อมจาก T002 ตรวจเอกสาร LINE ล่าสุดและสิทธิ์ reply/push ตั้งค่าช่องทดสอบกับ LINE Login provider เดียวกัน ตรวจ HTTPS ของ webhook, LIFF และ Mock Payment Link จากมือถือภายนอก ใน `docs/TEST_PLAN.md`, `docs/DECISIONS.md` · **ก่อน** T044 · **รองรับ** FR-003 FR-008 FR-009 · **ตรวจ** LINE ส่ง webhook ที่ตรวจลายเซ็นได้ มือถือเปิดฟอร์มและลิงก์ TEST ได้ ไม่มี localhost หรือเครื่องมือจำลองผลเปิดสาธารณะ หากขาดสิทธิ์ให้คงงานรอตรวจ
-- [ ] T049 [US7] รันแชท LINE OA จริงบนมือถือ กรอกที่อยู่ กด postback เปิด Mock Payment Link จำลองจ่ายด้วยผู้ทดสอบและกลับมาถามสถานะ ตรวจ reply และเส้นทาง push ตามสิทธิ์ ใน `docs/PROGRESS.md`, `docs/evidence/line-oa.md` · **ก่อน** T047, T048 · **รองรับ** FR-005 FR-008 FR-009 · **ตรวจ** บันทึกหัวข้อ LINE OA จริง พร้อมเวลา อุปกรณ์ correlation ID และภาพปกปิดข้อมูล ยืนยัน order เดิม 215 บาท PAID ขาย 2 เหลือ 3 จอง 0 หากยังไม่ทดสอบห้ามติ๊กผ่าน แนบ trace ปกติตาม quickstart.md ด้วย correlation ID แสดงเวลา commit ก่อน MCP create_payment_link 1 ครั้งต่อการยืนยันใหม่ของเส้นทางหลัก อีกวิธี 0 ครั้ง และ provider create 1 ครั้ง
+- [X] T045 [LINE-fixture] ยิง webhook เดิมพร้อมกันและหลัง restart แล้วส่ง event ID ใหม่จากปุ่มเดิม ใน `backend/crates/worker/tests/line_redelivery.rs` · **ก่อน** T044 · **รองรับ** FR-006 FR-008 E02 · **ตรวจ** event เดิมมี inbox เดียว ปุ่มเดิมต่าง event ได้ order, reservation, intent, key และ provider create อย่างละหนึ่ง
+- [X] T046 [LINE-fixture] บังคับส่ง Payment Link ครั้งแรกล้มเหลวแล้ว retry และขอลิงก์ในห้องเดิม ทดสอบอีกครั้งหลังหมดอายุ ใน `backend/crates/worker/tests/line_delivery.rs` · **ก่อน** T044 · **รองรับ** FR-008 · **ตรวจ** URL ที่ยังใช้ได้ตรงทุกไบต์ order/intent และยอดจองเดิม จำนวน create ไม่เพิ่ม หลังหมดอายุไม่มี URL หรือรายการใหม่
+- [X] T047 [LINE-fixture] จำลองโควตาหมดหลังแก้ตะกร้า ตรวจว่าไม่ส่งคำสั่งซ้ำและยังเป็นเจ้าของเดิม แล้ว รัน – ด้วย webhook และ delivery fixtures รวมฟอร์มและเปิด mock checkout บน mobile viewport โดยไม่ใช้ LINE credentials ใน `tests/e2e/line-fixtures.spec.ts`, `docs/PROGRESS.md` · **ก่อน** T045, T046 · **รองรับ** FR-005 FR-008 FR-009 · **ตรวจ** บันทึกหัวข้อ LINE fixtures พร้อมผล T038–T046 เห็น 215 บาท PAID เลขเดิม ขาย 2 เหลือ 3 จอง 0 ส่งต่อ URL ให้ LINE user อื่นต้องไม่เห็นข้อมูลหรือจ่ายได้ และไม่สร้างรายการเพิ่ม แนบ trace ปกติตาม quickstart.md ด้วย correlation ID แสดงเวลา commit ก่อน MCP create_payment_link 1 ครั้งต่อการยืนยันใหม่ของเส้นทางหลัก อีกวิธี 0 ครั้ง และ provider create 1 ครั้ง
 
 ## Phase 6 — ตรวจข้ามช่องทางและปิดรอบส่งมอบ
 
-งานอัตโนมัติเริ่มได้เมื่อชุด fixtures พร้อม การตรวจรับสุดท้ายต้องมีหลักฐานมือถือจริงด้วย
+งานอัตโนมัติเริ่มได้เมื่อชุด fixtures พร้อม การตรวจรับสุดท้ายใช้หลักฐาน LINE fixtures และเว็บ
 
 - [X] T050 [P] ตั้งสต็อก 1 ให้เว็บกับ LINE คนละคนมี quote พร้อมกัน ใช้ barrier ปล่อยเว็บ confirm และ worker จาก signed postback พร้อมกัน ทดสอบเว็บทั้ง Link และ QR บังคับสลับฝ่ายชนะ ใน `backend/crates/api/tests/last_item_cross_channel.rs` · **ก่อน** T037, T047 · **รองรับ** FR-005 FR-006 E01 · **ตรวจ** ผู้ชนะเดียว มี order, reservation, intent และ provider create อย่างละหนึ่ง ผู้แพ้ OUT_OF_STOCK ไม่มี payment สต็อกไม่ติดลบ
 - [X] T051 [P] ทดสอบทั้งสามเส้นทางด้วยการกดซ้ำ restart และผลสำเร็จซ้ำแข่ง inquiry ระหว่างกักยอดให้ลูกค้าอีกช่องทางแย่งซื้อ ใน `backend/crates/worker/tests/cross_channel_recovery.rs` · **ก่อน** T037, T047 · **รองรับ** FR-006 FR-010 E02 E13 E14 E20 E21 E22 · **ตรวจ** มีหนึ่ง settlement และ paid event ต่อ order ไม่มี downgrade หรือขายเกิน กักหลัง 15 นาทีจนได้ข้อยุติ ผลล่าช้าต้องส่งตรวจสอบ
 - [X] T052 [P] ตรวจเว็บและฟอร์ม LINE ที่ 360, 390, 768, 1024, 1440 px สองภาษา keyboard zoom และ screen reader ใน `tests/e2e/accessibility.spec.ts`, `docs/evidence/web.md` · **ก่อน** T037, T047 · **รองรับ** FR-007 · **ตรวจ** ตรวจภาพจริงไม่ล้นจอ QR ครบ focus ถูกต้อง อ่านสถานะได้ มีหลักฐานปกปิดข้อมูล
 - [X] T053 ขยาย CI จาก T007 ให้ครบเกณฑ์ข้อ 14 และทดลองจาก checkout ใหม่ตาม quickstart.md ด้วย mock และ test DB แยก ใน `.github/workflows/ci.yml`, `README.md`, `docs/PROGRESS.md` · **ก่อน** T050, T051, T052 · **รองรับ** FR-003 FR-009 · **ตรวจ** บันทึกผล Compose, cargo fmt --check, clippy -D warnings, cargo test --workspace, frontend typecheck/lint/test/build, Playwright, dependency และ secret scans พร้อมเหตุผลที่ข้าม ห้ามรายงานขั้นที่ไม่ได้รันว่าผ่าน
-- [ ] T054 เทียบผลการส่งมอบกับทุก FR และสถานการณ์ทั้ง 38 ข้อ รวมหลักฐาน LINE fixtures และ LINE OA จริงแยกหัวข้อ ใน `docs/PROGRESS.md`, `docs/TEST_PLAN.md` · **ก่อน** T049, T053, T059 · **รองรับ** · **ตรวจ** ผ่านเมื่อหลักฐานครบทุกข้อ ทั้งสามเส้นทางผ่านพร้อมกัน ใช้ Mock Mode และไม่มีช่องว่างที่กระทบการตรวจรับ
+- [ ] T054 ตรวจทุก FR-001 ถึง FR-014, US1–US7 และ edge case ที่นิยามใน spec ปัจจุบันตาม docs/TEST_PLAN.md หลัง T053, T059, T063, T067, T071 และ T073 แยกหลักฐาน mock, Stripe Test และ LINE fixtures ระบุข้อจำกัดก่อนส่งต่อ P4-06
 
-## Phase 7 — US4 · ใบเสร็จ PDF และ Email (P1)
+## Phase 7 — US6 · ใบเสร็จ PDF และ Email (P1)
 
 ต่อจากการชำระสำเร็จทุกช่องทาง ใช้ข้อมูลจาก order และ settlement ที่ตรวจสอบแล้วเท่านั้น ไม่เก็บ email หลังส่งเสร็จ
 
@@ -141,7 +127,7 @@ description: "งานพัฒนาและตรวจรับเส้น
 
 ### งานทดสอบก่อนพัฒนา
 
-- [ ] T060 [P] [US3] เขียน contract tests สำหรับ POST /stripe/checkout-sessions และ GET /stripe/checkout-sessions/{id} ตรวจ session ownership, client secret และสถานะจาก Stripe ใน `backend/crates/api/tests/stripe_checkout_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 E08 · **ตรวจ** ปฏิเสธ session ของผู้ใช้อื่น ตรวจ raw body ที่เปลี่ยนและลายเซ็นผิด
+- [X] T060 [P] [US3] เขียน contract tests สำหรับ POST /stripe/checkout-sessions และ GET /stripe/checkout-sessions/{id} ตรวจ session ownership, client secret และสถานะจาก Stripe ใน `backend/crates/api/tests/stripe_checkout_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 E08 · **ตรวจ** ปฏิเสธ session ของผู้ใช้อื่น ตรวจ raw body ที่เปลี่ยนและลายเซ็นผิดใน stripe_order.rs ร่วมด้วย
 - [ ] T061 [P] [US3] เขียน Playwright ตรวจ mount และ confirm ใน iframe ด้วยบัตรทดสอบ หน้า return แสดงผลที่ Rust ตรวจจาก Stripe ใน `tests/e2e/stripe-form.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 · **ตรวจ** mount และ confirm สำเร็จ ปฏิเสธกับบัตรที่ถูกปฏิเสธ
 
 ### งานพัฒนาและเชื่อมต่อ
@@ -155,7 +141,7 @@ description: "งานพัฒนาและตรวจรับเส้น
 
 ### งานทดสอบก่อนพัฒนา
 
-- [ ] T064 [P] [US4] เขียน contract tests สำหรับ POST /orders/{id}/stripe-checkout ตรวจ auth เจ้าของ order สถานะ PENDING_PAYMENT ใน `backend/crates/api/tests/stripe_order_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 E08 · **ตรวจ** ปฏิเสธ order ของผู้ใช้อื่น ปฏิเสธ order ที่ไม่ใช่ PENDING_PAYMENT
+- [X] T064 [P] [US4] เขียน contract tests สำหรับ POST /orders/{id}/stripe-checkout ตรวจ auth เจ้าของ order สถานะ PENDING_PAYMENT ใน `backend/crates/api/tests/stripe_order_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 E08 · **ตรวจ** ปฏิเสธ order ของผู้ใช้อื่น ปฏิเสธ order ที่ไม่ใช่ PENDING_PAYMENT
 - [ ] T065 [P] [US4] เขียน Playwright ตรวจเปิด Stripe Checkout จาก order และกลับมาดูสถานะ ใน `tests/e2e/stripe-order.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 · **ตรวจ** เปิด form ได้ กลับมาดูสถานะ order เดิม
 
 ### งานพัฒนาและเชื่อมต่อ
@@ -169,39 +155,19 @@ Admin เชื่อมบัญชี Subscription แยกตามผู้
 
 ### งานทดสอบก่อนพัฒนา
 
-- [ ] T068 [P] [US5] เขียน contract tests สำหรับ GET/PUT assistant settings ตรวจ RBAC, provider_order, automatic_fallback, provider_models ใน `backend/crates/api/tests/admin_contract.rs` · **ก่อน** T032 · **รองรับ** FR-012 E08 · **ตรวจ** ปฏิเสธผู้ไม่มีสิทธิ์ ตรวจ validation โมเดล
-- [ ] T069 [P] [US5] เขียน Playwright ตรวจเมนูตั้งค่าผู้ช่วย AI ใน Admin ใน `tests/e2e/admin-assistant.spec.ts` · **ก่อน** T032 · **รองรับ** FR-012 · **ตรวจ** แสดงการ์ดผู้ให้บริการ ปุ่มเชื่อมต่อ จุดสีเขียว
+- [X] T068 [P] [US5] เขียน contract tests สำหรับ GET/PUT assistant settings ตรวจ RBAC, provider_order, automatic_fallback, provider_models ใน `backend/crates/api/tests/admin_contract.rs` · **ก่อน** T032 · **รองรับ** FR-012 E08 · **ตรวจ** ปฏิเสธผู้ไม่มีสิทธิ์ ตรวจ validation โมเดล
+- [X] T069 [P] [US5] เขียน Playwright ตรวจเมนูตั้งค่าผู้ช่วย AI ใน Admin ใน `tests/e2e/admin-assistant.spec.ts` · **ก่อน** T032 · **รองรับ** FR-012 · **ตรวจ** แสดงการ์ดผู้ให้บริการ ปุ่มเชื่อมต่อ จุดสีเขียว
 
 ### งานพัฒนาและเชื่อมต่อ
 
-- [ ] T070 [US5] ทำ assistant_settings.rs พร้อม migration 0012 และ 0015 ตรวจสิทธิ์ทุกคำขอ ใน `backend/crates/api/src/assistant_settings.rs`, `backend/migrations/0012_mock_assistant_settings.sql`, `backend/migrations/0015_assistant_models.sql` · **ก่อน** T068, T069 · **รองรับ** FR-012 · **ตรวจ** T068 ผ่าน RBAC และ validation
-- [ ] T071 [US5] ทำหน้า Admin ตั้งค่าผู้ช่วย AI ใน `apps/web/src/app/admin/assistant.tsx` · **ก่อน** T070 · **รองรับ** FR-012 · **ตรวจ** T069 ผ่าน
+- [X] T070 [US5] ทำ assistant_settings.rs ตาม [data-model.md](data-model.md) `mock_assistant_settings.provider_order`, `mock_assistant_settings.automatic_fallback`, `mock_assistant_settings.provider_models` พร้อม migration 0012 และ 0015 ตรวจสิทธิ์ทุกคำขอ ใน `backend/crates/api/src/assistant_settings.rs`, `backend/migrations/0012_mock_assistant_settings.sql`, `backend/migrations/0015_assistant_models.sql` · **ก่อน** T068, T069 · **รองรับ** FR-012 · **ตรวจ** T068 ผ่าน RBAC และ validation
+- [X] T071 [US5] ทำหน้า Admin ตั้งค่าผู้ช่วย AI ใน `apps/web/src/app/admin/assistant.tsx` · **ก่อน** T070 · **รองรับ** FR-012 · **ตรวจ** T069 ผ่าน
 
-## Dependencies & Execution Order
+## US7 · New Chat
 
-```text
-T001–T007 → T008–T025 → US1 T026–T032
- ├─ US2 T033–T037 ──────────────┐
- ├─ US3 T038–T044 → T045–T047 ──┴→ T050–T052 → T053
- │ └──→ T048 + T047 → T049
- │ T049 + T053 → T054
- └─ US4 T055–T056 → T057 → T058 → T059 ──→ T054
-```
+- [X] T072 [US7] FR-014 E27 E28 ล้างข้อความและ event เฉพาะเจ้าของ ตรวจ CSRF และล้างซ้ำพร้อมกันใน web_contract.rs รักษาลำดับตาม [data-model.md](data-model.md) `sessions.last_event_sequence` และ `session_events.sequence` ด้วย migration 0016 และ events.rs
+- [X] T073 [US7] FR-014 E27 E28 หลัง T072 ตรวจยกเลิกและยืนยันล้างใน tests/e2e/new-chat.spec.ts ตรวจตะกร้าหลัง reload และตรวจ quote/order/payment เดิมใน contract test
 
-## ตัวอย่างงานขนาน
+## ลำดับตรวจรับ
 
-| ชุด | หลังงาน | งานที่แยกไฟล์และทำพร้อมกันได้ |
-|---|---|---|
-| แกนร่วม | T013 | T014 การยืนยัน, T015 ผลจ่าย, T016 สิทธิ์ MCP |
-| US1 | T025 | T026 สัญญาเว็บ และ T027 Playwright Link |
-| US2 | T032 | T033 ทดสอบ QR และ T034 สัญญาสลับวิธี |
-| US3 | T032 | T038 webhook, T039 ฟอร์ม และ T040 การส่งข้อความ |
-| US4 | T032 | T055 contract tests และ T056 Playwright receipt |
-| ตรวจรวม | T037, T047 และ T059 | T050 สต็อก, T051 การกู้คืน และ T052 การเข้าถึง |
-
-## Implementation Strategy
-
-เริ่มด้วยแกนร่วมและ US1 เป็นเส้นทางแรกสำหรับสาธิตภายใน จากนั้นทำ US2, US3 และ US4 พร้อมกันได้ US4 ต้องการ order สถานะ PAID จึงเริ่มได้หลัง T032 ผ่าน
-ตรวจแต่ละเส้นทางจาก seed ใหม่ตาม [quickstart.md](quickstart.md) ด้วยยอด 215 บาทและการขายสองตัวเพียงครั้งเดียว
-แยกผลอัตโนมัติ T047 ออกจากผลมือถือจริง T049 หาก T048 หรือ T049 รอตรวจให้เดินงาน T050–T053 ต่อได้ แต่ห้ามปิด T054
-ติดตามงานผู้ดูแลและ Payso ใน [รายการงาน Phase 4–5](../phase-4-5.md) หลัง T054
+T025 → US1 T026–032 → US2 T033–037, US3 T060–063, US5 T068–071, US6 T055–059 และ US7 T072–073 ส่วน US4 T064–067 ใช้ผล US3 ร่วมกับการตรวจธุรกรรม T050–053 ก่อน T054 ดูข้อกำหนด P4-05 ถึง P4-07 และ P5-04 แยกใน [Phase 4–5](../phase-4-5.md)

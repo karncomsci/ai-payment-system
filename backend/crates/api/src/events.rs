@@ -60,11 +60,14 @@ pub(crate) async fn append_event(
     correlation_id: Uuid,
     payload: &Value,
 ) -> Result<i64, sqlx::Error> {
-    // Serialize sequence allocation per session.
-    sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE")
-        .bind(session_id)
-        .fetch_one(&mut *connection)
-        .await?;
+    // Updating the session serializes writers until commit, including chat clears.
+    let sequence: i64 = sqlx::query_scalar(
+        "UPDATE sessions SET last_event_sequence = last_event_sequence + 1
+         WHERE id = $1 RETURNING last_event_sequence",
+    )
+    .bind(session_id)
+    .fetch_one(&mut *connection)
+    .await?;
 
     sqlx::query_scalar(
         "INSERT INTO session_events
@@ -72,7 +75,7 @@ pub(crate) async fn append_event(
          VALUES (
              $1,
              $2,
-             (SELECT COALESCE(MAX(sequence), 0) + 1 FROM session_events WHERE session_id = $1),
+             $6,
              $3,
              $4,
              $5
@@ -84,6 +87,7 @@ pub(crate) async fn append_event(
     .bind(resource_ref)
     .bind(correlation_id)
     .bind(payload)
+    .bind(sequence)
     .fetch_one(connection)
     .await
 }

@@ -1,20 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { stripeField, submitCard } from "./stripe-fields";
 import { openStorefront } from "./storefront";
-
-async function stripeField(page: Page, name: string, role: "textbox" | "button" = "textbox"): Promise<Locator> {
-  let field: Locator | undefined;
-  await expect.poll(async () => {
-    for (const frame of page.frames()) {
-      const candidate = frame.getByRole(role, { name, exact: true }).first();
-      if (await candidate.isVisible().catch(() => false)) {
-        field = candidate;
-        return true;
-      }
-    }
-    return false;
-  }, { timeout: 15_000 }).toBe(true);
-  return field!;
-}
 
 async function reserveStripeOrder(page: Page) {
   await openStorefront(page);
@@ -46,13 +32,7 @@ test("Stripe test checkout pays the committed order and consumes stock once", as
   test.setTimeout(90_000);
   const { id, before, available } = await reserveStripeOrder(page);
   await page.locator("section[aria-labelledby=stripe-test-heading] button").click();
-  const email = await stripeField(page, "Email");
-  await email.fill("checkout-test@example.com");
-  await (await stripeField(page, "Card number")).fill("4242424242424242");
-  await (await stripeField(page, "Expiration date")).fill("1234");
-  await (await stripeField(page, "Security code")).fill("123");
-  const submit = await stripeField(page, "Pay", "button");
-  await submit.click();
+  await submitCard(page, "4242424242424242");
   await expect(page).toHaveURL(/\/stripe-checkout\/return\?/);
   const order = async () => (await page.request.get(`/api/v1/orders/${id}`)).json();
   await expect.poll(async () => (await order()).status, { timeout: 25_000 }).toBe("PAID");

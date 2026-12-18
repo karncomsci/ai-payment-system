@@ -43,8 +43,6 @@ async fn open_order_checkout(
     headers: HeaderMap,
     Path(id): Path<Uuid>,
 ) -> Result<Response, ApiError> {
-    let stripe = Stripe::for_orders(&state.config.allowed_origin)
-        .ok_or_else(crate::stripe_checkout::unavailable)?;
     let session = authenticate_web_mutation(&state, &headers).await?;
     let (provider_ref, merchant_ref, amount_minor): (String, String, i64) = sqlx::query_as(
         "SELECT p.provider_ref, i.merchant_ref, o.amount_minor FROM orders o
@@ -58,6 +56,8 @@ async fn open_order_checkout(
         .bind(id).bind(session.owner_id).bind(session.session_id).fetch_optional(&state.pool).await
         .map_err(|_| ApiError::internal())?.ok_or_else(|| ApiError::not_found("Stripe order checkout is not available"))?;
 
+    let stripe = Stripe::for_orders(&state.config.allowed_origin)
+        .ok_or_else(crate::stripe_checkout::unavailable)?;
     let result = stripe
         .get(&provider_ref)
         .await
@@ -198,5 +198,12 @@ mod tests {
         assert!(valid_signature("whsec_test", &signature, body, 1300));
         assert!(!valid_signature("whsec_test", &signature, body, 1301));
         assert!(!valid_signature("whsec_test", &signature, br#"{}"#, 1000));
+        assert!(!valid_signature(
+            "whsec_test",
+            &signature,
+            br#"{ "id":"evt_test"}"#,
+            1000
+        ));
+        assert!(!valid_signature("whsec_wrong", &signature, body, 1000));
     }
 }

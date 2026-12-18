@@ -73,6 +73,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
         config.line_routes_enabled = env::var("LINE_ROUTES_ENABLED").as_deref() != Ok("false");
         config.mock_quota_exhausted =
             env::var("MOCK_PRIMARY_QUOTA_EXHAUSTED").as_deref() == Ok("true");
+        config.codex_agent_enabled = env::var("CODEX_AGENT_ENABLED").as_deref() == Ok("true")
+            && env::var("CODEX_AUTOMATION_VERIFIED").as_deref() == Ok("true")
+            && api::codex_cli_logged_in();
         if guard.line_mode() == LineMode::Real {
             config.line.real_mode = true;
             if let Ok(secret) = env::var("LINE_CHANNEL_SECRET") {

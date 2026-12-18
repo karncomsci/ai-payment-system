@@ -16,9 +16,8 @@ const providers = {
     name: "Codex",
     authUrl: "https://chatgpt.com/auth/login",
     models: [
-      { value: "gpt-5-codex", label: "GPT-5 Codex (แนะนำ)" },
-      { value: "gpt-5", label: "GPT-5" },
-      { value: "codex-mini-latest", label: "Codex Mini" },
+      { value: "default", label: "โมเดลเริ่มต้นของบัญชี (แนะนำ)" },
+      { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
     ],
   },
   google_antigravity: {
@@ -38,15 +37,20 @@ type Settings = {
   provider_order: Provider[];
   automatic_fallback: boolean;
   provider_models: ProviderModels;
+  codex_available?: boolean;
 };
 const path = "/api/v1/admin/assistant";
 const connectingStorageKey = "saidee:admin-assistant-connecting";
 const providerIds = Object.keys(providers) as Provider[];
+const unverifiedReasons: Partial<Record<Provider, string>> = {
+  claude_code: "ปิดการใช้บัญชี Claude Code Subscription ตอบลูกค้าอัตโนมัติตามข้อกำหนดผู้ให้บริการ ใช้ได้เฉพาะงานพัฒนา",
+  google_antigravity: "ยังไม่ผ่านการตรวจสิทธิ์และการรองรับเรียกอัตโนมัติจากเซิร์ฟเวอร์สำหรับตอบลูกค้า",
+};
 
 function defaultModels(): ProviderModels {
   return {
     claude_code: "sonnet",
-    codex: "gpt-5-codex",
+    codex: "default",
     google_antigravity: "gemini-2.5-pro",
   };
 }
@@ -137,7 +141,12 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
       const response = await fetch(path, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify(settings),
+        body: JSON.stringify({
+          version: settings.version,
+          provider_order: settings.provider_order,
+          automatic_fallback: settings.automatic_fallback,
+          provider_models: settings.provider_models,
+        }),
       });
       if (response.ok) {
         setSettings(await response.json());
@@ -170,23 +179,29 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
               const provider = providers[id];
               const active = settings.provider_order[0] === id;
               const isConnecting = connecting.includes(id);
+              const available = id === "codex" && settings.codex_available === true;
+              const verifiedOnly = settings.codex_available === true;
+              const connected = isConnecting || available;
+              const reason = available ? null : unverifiedReasons[id] ?? "ยังไม่ได้เปิดใช้งาน หรือยังไม่ยืนยันบัญชี ChatGPT และสิทธิ์ตอบลูกค้าอัตโนมัติ";
               return (
                 <article className={`provider-card${active ? " selected" : ""}`} key={id}>
                   <div className="provider-head">
                     <div className="provider-title">
                       <span
-                        className={`status-dot${isConnecting ? " connecting" : ""}`}
+                        className={`status-dot${connected ? " connecting" : ""}`}
                         data-testid={`provider-dot-${id}`}
                         aria-hidden="true"
                       />
                       <h3>{provider.name}</h3>
                     </div>
                     <span
-                      className={`provider-status${isConnecting ? " connecting" : ""}`}
+                      className={`provider-status${connected ? " connecting" : ""}`}
                       data-testid={`provider-status-${id}`}
                       aria-live="polite"
                     >
-                      {isConnecting ? "กำลังเชื่อมต่อ" : "ยังไม่เชื่อมต่อ"}
+                      {available ? "เชื่อมต่อแล้ว (บัญชี ChatGPT)"
+                        : isConnecting ? "กำลังเชื่อมต่อ"
+                        : unverifiedReasons[id] ? "UNVERIFIED" : "ยังไม่เชื่อมต่อ"}
                     </span>
                   </div>
                   <label className="provider-radio">
@@ -195,10 +210,12 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
                       name="active-provider"
                       value={id}
                       checked={active}
+                      disabled={verifiedOnly && !available}
                       onChange={() => chooseActive(id)}
                     />
                     ใช้ {provider.name} เป็นผู้ช่วยหลัก
                   </label>
+                  {reason && <p className="provider-reason">{reason}</p>}
                   <label>โมเดล {provider.name}
                     <select
                       className="admin-select"

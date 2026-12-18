@@ -28,6 +28,7 @@ fn preview_enabled() -> bool {
 }
 
 async fn create(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let session = authenticate_web_mutation(&state, &headers).await?;
     if !preview_enabled() {
         return Err(ApiError::not_found("Stripe test checkout is disabled"));
     }
@@ -36,7 +37,6 @@ async fn create(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         .ok()
         .filter(|price| identifier(price, "price_") && price != "price_replace_me")
         .ok_or_else(unavailable)?;
-    let session = authenticate_web_mutation(&state, &headers).await?;
     let reference = session.session_id_str;
     let form = stripe
         .form(&reference)
@@ -49,7 +49,11 @@ async fn create(State(state): State<AppState>, headers: HeaderMap) -> Result<Res
         .create(form, format!("studio-test-{reference}"))
         .await
         .map_err(|_| unavailable())?;
-    if !result.owned_by(&reference) {
+    if !result.owned_by(&reference)
+        || result.status != "open"
+        || result.payment_status != "unpaid"
+        || result.expires_at <= chrono::Utc::now().timestamp()
+    {
         return Err(unavailable());
     }
     let client_secret = result
@@ -68,9 +72,9 @@ async fn status(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
+    let session = authenticate_web_session(&state, &headers).await?;
     let stripe = Stripe::test(&state.config.allowed_origin)
         .ok_or_else(|| ApiError::not_found("Stripe checkout is disabled"))?;
-    let session = authenticate_web_session(&state, &headers).await?;
     if !identifier(&id, "cs_test_") {
         return Err(ApiError::not_found("Stripe test session not found"));
     }

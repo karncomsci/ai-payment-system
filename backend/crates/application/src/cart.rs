@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::identity::{Channel, Principal};
 
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone, FromRow)]
 pub struct ProductSummary {
     pub variant_id: Uuid,
     pub product_id: Uuid,
@@ -70,16 +70,52 @@ pub async fn search_products(
     pool: &PgPool,
     query: &str,
 ) -> Result<Vec<ProductSummary>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "{CATALOG}
-         WHERE strpos(lower(p.name_th), lower($1)) > 0
-            OR strpos(lower(p.name_en), lower($1)) > 0
-            OR strpos(lower(v.sku), lower($1)) > 0
-         ORDER BY p.name_en, v.sku"
-    ))
-    .bind(query.trim())
-    .fetch_all(pool)
-    .await
+    let mut sql = sqlx::QueryBuilder::new(CATALOG);
+    let normalized = query
+        .to_lowercase()
+        .replace("และ", ",")
+        .replace(" and ", ",");
+    let mut first_clause = true;
+    for clause in normalized.split([',', ';', '、', '\n']) {
+        let mut words = clause.replace("สี", " ").replace("ไซซ์", " ");
+        for color in ["ดำ", "งาช้าง", "เขียวมอส", "กรมท่า", "เทาหิน", "อิฐ", "ไวน์"]
+        {
+            words = words.replace(color, &format!(" {color} "));
+        }
+        let tokens: Vec<&str> = words
+            .split_whitespace()
+            .filter(|token| {
+                matches!(*token, "xs" | "s" | "m" | "l" | "xl" | "xxl")
+                    || token.chars().count() >= 2
+            })
+            .collect();
+        if tokens.is_empty() {
+            continue;
+        }
+        sql.push(if first_clause { " WHERE (" } else { " OR (" });
+        first_clause = false;
+        for (index, token) in tokens.into_iter().enumerate() {
+            if index > 0 {
+                sql.push(" AND ");
+            }
+            let is_size = matches!(token, "xs" | "s" | "m" | "l" | "xl" | "xxl");
+            if is_size {
+                sql.push("lower(v.size) = ");
+            } else {
+                sql.push("strpos(lower(concat_ws(' ', p.name_th, p.name_en, v.color_th, v.color_en, v.sku, p.category)), ");
+            }
+            sql.push_bind(token.to_owned());
+            if !is_size {
+                sql.push(") > 0");
+            }
+        }
+        sql.push(")");
+    }
+    if first_clause && !query.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    sql.push(" ORDER BY p.name_en, v.sku");
+    sql.build_query_as().fetch_all(pool).await
 }
 
 pub async fn get_variant(

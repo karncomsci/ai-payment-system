@@ -936,6 +936,19 @@ async fn full_web_link_openapi_contract_and_cross_session_isolation(pool: PgPool
     assert_eq!(confirm_reply.json()["amount_minor"], 21_500);
     assert_eq!(confirm_reply.json()["status"], "PENDING_PAYMENT");
 
+    // A chat reset must leave the confirmed quote, order and payment usable.
+    let cleared = send(
+        &router,
+        Method::DELETE,
+        "/api/v1/chat/messages",
+        Some(WEB_ORIGIN),
+        Some(&buyer_a.cookie),
+        Some(&buyer_a.csrf_token),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK);
     let replay_confirm = send(
         &router,
         Method::POST,
@@ -1320,5 +1333,251 @@ async fn chat_idempotency_history_and_sse_replay_without_duplicate_post(pool: Pg
     assert!(
         !sse_b.text().contains("หาเสื้อดำไซซ์ M"),
         "SSE must never leak events across sessions"
+    );
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn clear_chat_is_owner_scoped_idempotent_preserves_cart_and_does_not_replay_messages(
+    pool: PgPool,
+) {
+    seed(&pool).await;
+    let router = test_router(&pool);
+    let buyer_a = start_web_session(&router).await;
+    let buyer_b = start_web_session(&router).await;
+    let tee_variant_id: String =
+        sqlx::query_scalar("SELECT id::text FROM variants WHERE sku = 'tee-black-m'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let add_one = send(
+        &router,
+        Method::POST,
+        "/api/v1/cart/items",
+        Some(WEB_ORIGIN),
+        Some(&buyer_a.cookie),
+        Some(&buyer_a.csrf_token),
+        &[],
+        Some(json!({
+            "variant_id": tee_variant_id,
+            "quantity": 1,
+            "expected_version": 1
+        })),
+    )
+    .await;
+    assert_eq!(add_one.status, StatusCode::OK, "{}", add_one.json());
+    let cart_before = send(
+        &router,
+        Method::GET,
+        "/api/v1/cart",
+        None,
+        Some(&buyer_a.cookie),
+        None,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(cart_before.status, StatusCode::OK);
+    validate_cart_schema(cart_before.json()).unwrap();
+
+    for (buyer, client_message_id, text) in [
+        (&buyer_a, "clear-a-1", "หาเสื้อดำไซซ์ M"),
+        (&buyer_b, "clear-b-1", "มีโค้ดส่วนลดไหม"),
+    ] {
+        let posted = send(
+            &router,
+            Method::POST,
+            "/api/v1/chat/messages",
+            Some(WEB_ORIGIN),
+            Some(&buyer.cookie),
+            Some(&buyer.csrf_token),
+            &[],
+            Some(json!({ "client_message_id": client_message_id, "text": text })),
+        )
+        .await;
+        assert_eq!(posted.status, StatusCode::ACCEPTED, "{}", posted.json());
+    }
+
+    let missing_csrf = send(
+        &router,
+        Method::DELETE,
+        "/api/v1/chat/messages",
+        Some(WEB_ORIGIN),
+        Some(&buyer_a.cookie),
+        None,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(missing_csrf.status, StatusCode::FORBIDDEN);
+    validate_error_schema(missing_csrf.json()).unwrap();
+
+    let clear_b = send(
+        &router,
+        Method::DELETE,
+        "/api/v1/chat/messages",
+        Some(WEB_ORIGIN),
+        Some(&buyer_b.cookie),
+        Some(&buyer_b.csrf_token),
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(clear_b.status, StatusCode::OK, "{}", clear_b.json());
+    let cleared = expect_exact_keys(clear_b.json(), &["cleared"], &[]).unwrap();
+    assert_eq!(cleared["cleared"], true);
+
+    let history_a = send(
+        &router,
+        Method::GET,
+        "/api/v1/chat/messages",
+        None,
+        Some(&buyer_a.cookie),
+        None,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(history_a.status, StatusCode::OK);
+    assert_eq!(history_a.json().as_array().unwrap().len(), 2);
+    let history_b = send(
+        &router,
+        Method::GET,
+        "/api/v1/chat/messages",
+        None,
+        Some(&buyer_b.cookie),
+        None,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(history_b.status, StatusCode::OK);
+    assert!(history_b.json().as_array().unwrap().is_empty());
+
+    // Repeating a clear is idempotent and does not touch the other session.
+    for _ in 0..2 {
+        let repeated_b = send(
+            &router,
+            Method::DELETE,
+            "/api/v1/chat/messages",
+            Some(WEB_ORIGIN),
+            Some(&buyer_b.cookie),
+            Some(&buyer_b.csrf_token),
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(repeated_b.status, StatusCode::OK);
+        assert_eq!(repeated_b.json(), &json!({ "cleared": true }));
+    }
+
+    let cursor: i64 = sqlx::query_scalar("SELECT max(sequence) FROM session_events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let clear = || {
+        send(
+            &router,
+            Method::DELETE,
+            "/api/v1/chat/messages",
+            Some(WEB_ORIGIN),
+            Some(&buyer_a.cookie),
+            Some(&buyer_a.csrf_token),
+            &[],
+            None,
+        )
+    };
+    let (first, second) = tokio::join!(clear(), clear());
+    for result in [first, second] {
+        assert_eq!(result.status, StatusCode::OK);
+        assert_eq!(result.json(), &json!({"cleared":true}));
+    }
+
+    for buyer in [&buyer_a, &buyer_b] {
+        let history = send(
+            &router,
+            Method::GET,
+            "/api/v1/chat/messages",
+            None,
+            Some(&buyer.cookie),
+            None,
+            &[],
+            None,
+        )
+        .await;
+        assert_eq!(history.status, StatusCode::OK);
+        assert!(history.json().as_array().unwrap().is_empty());
+    }
+
+    // Session cookie, cart, and quote/order state remain untouched by chat clear.
+    let cart_after = send(
+        &router,
+        Method::GET,
+        "/api/v1/cart",
+        None,
+        Some(&buyer_a.cookie),
+        None,
+        &[],
+        None,
+    )
+    .await;
+    assert_eq!(cart_after.status, StatusCode::OK);
+    assert_eq!(cart_after.json(), cart_before.json());
+    let leftover_messages: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_messages")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(leftover_messages, 0);
+    let leftover_message_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM session_events
+         WHERE kind IN ('message.delta', 'message.completed')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(leftover_message_events, 0);
+
+    // Replaying from cursor 0 after clear must not resurrect the deleted messages.
+    let replay = send(
+        &router,
+        Method::GET,
+        "/api/v1/events",
+        None,
+        Some(&buyer_a.cookie),
+        None,
+        &[("Last-Event-ID", "0")],
+        None,
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::OK);
+    assert!(!replay.text().contains("event: message."));
+    assert!(!replay.text().contains("หาเสื้อดำไซซ์ M"));
+
+    let posted = send(
+        &router,
+        Method::POST,
+        "/api/v1/chat/messages",
+        Some(WEB_ORIGIN),
+        Some(&buyer_a.cookie),
+        Some(&buyer_a.csrf_token),
+        &[],
+        Some(json!({"client_message_id":"after-clear","text":"confirm"})),
+    )
+    .await;
+    assert_eq!(posted.status, StatusCode::ACCEPTED);
+    let after = send(
+        &router,
+        Method::GET,
+        "/api/v1/events",
+        None,
+        Some(&buyer_a.cookie),
+        None,
+        &[("Last-Event-ID", &cursor.to_string())],
+        None,
+    )
+    .await;
+    assert!(
+        after.text().contains("event: message.completed"),
+        "{}",
+        after.text()
     );
 }

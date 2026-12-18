@@ -29,15 +29,16 @@ docker compose exec -T api api --set-admin-password admin07 "รหัสผ่�
 
 worker รายงาน `operations_attention` เมื่อมีการชำระไม่ทราบสถานะ คิวชำระค้าง งานจ่ายล้มเหลว หรือคิวส่งต่อเกินเวลา ข้อมูลสรุปมีเฉพาะจำนวนและเวลาค้าง ประวัติ Admin แสดงรหัสอ้างอิงของรายการสำหรับติดตามย้อนหลัง
 
-### เข้าสู่ระบบ Admin ด้วย Google
+### เข้าสู่ระบบ Admin
 
-หลังบ้านรองรับ Google OAuth สำหรับผู้ดูแลที่มีบัญชี Admin อยู่แล้ว โดยผูกอีเมล Google ที่ยืนยันแล้วกับชื่อบัญชีผ่านตัวแปรสภาพแวดล้อมฝั่งเซิร์ฟเวอร์
+หน้า `/admin` ใช้ชื่อบัญชีและรหัสผ่านที่กำหนดผ่าน `USER_ADMIN` และ `PASS_ADMIN` ฝั่งเซิร์ฟเวอร์ ไม่ใช้ Google OAuth เมื่อเริ่ม API ระบบจะสร้างบัญชี `OWNER` ตามชื่อนี้หากยังไม่มี และอัปเดตรหัสผ่านให้ตรงกับค่าใน environment (เก็บเป็น hash PBKDF2-SHA256) การตั้งค่าผิดรูปแบบหรือไม่มีสิทธิ์ไม่ทำให้เปิดหน้า Admin ได้ ควรเปลี่ยนรหัสผ่านก่อนใช้งานจริงและไม่เก็บค่าใน Git
 
-1. สร้าง OAuth client แบบ Web application ใน Google Cloud Console แล้วเพิ่ม Authorized redirect URI เป็น `https://<โดเมนของคุณ>/api/v1/admin/oauth/google/callback` (หรือถ้าลงทะเบียนเป็น `https://<โดเมนของคุณ>/` ให้ตั้ง `GOOGLE_OAUTH_REDIRECT_URI` เป็น origin นั้น ระบบจะส่งต่อไปยัง callback ให้อัตโนมัติ)
-2. ตั้งค่า `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` และ `GOOGLE_ADMIN_EMAILS` เช่น `owner@gmail.com:admin07` (หลายคนคั่นด้วย `,` รูปแบบ `email:handle`) บน Vercel Production
-3. ถ้าไม่ตั้ง `GOOGLE_OAUTH_REDIRECT_URI` ระบบจะใช้ `WEB_ALLOWED_ORIGIN` ต่อด้วย `/api/v1/admin/oauth/google/callback` ให้อัตโนมัติ
+### ผู้ช่วย AI และ Stripe บนเครื่อง local
 
-เมื่อตั้งค่าครบแล้ว ปุ่ม **เข้าสู่ระบบด้วย Google** ในหน้า `/admin` จะเปิดใช้งาน อีเมลที่ไม่อยู่ในรายการหรือบัญชี Admin ที่ถูกปิดจะเข้าระบบไม่ได้
+- Local stack ต้องเปิดที่ HTTPS origin `https://localhost:3443` (`docker compose up --build --wait` มี Caddy ให้แล้ว) เพราะการตรวจ origin ของ Stripe/Mock checkout และ Playwright ผูกกับ HTTPS
+- Codex ใช้ได้เมื่อเครื่องที่รัน API ลงชื่อเข้าใช้ Codex CLI ทางการแล้ว (`codex login status` ผ่าน) ตั้ง `CODEX_AGENT_ENABLED=true` ตั้ง `CODEX_AUTOMATION_VERIFIED=true` หลังบันทึกหลักฐานสิทธิ์ใน ADR 03 แล้ว และระบุ `CODEX_BIN` เป็น absolute path ของ binary นั้น API จะรายงาน `codex_available=true` เมื่อผ่านทุกเงื่อนไข เลือกโมเดลได้เฉพาะ `default` (ไม่ส่ง `-m`) และ `gpt-6.3-astra` ค่าเก่าที่ไม่รองรับจะแสดงเป็น `default` ดูเงื่อนไขสิทธิ์ใน [ADR 03](docs/DECISIONS.md) ต้องยืนยันสิทธิ์แยกด้วย `CODEX_AUTOMATION_VERIFIED=true` ก่อนเปิดใช้งาน
+- เมื่อ Codex พร้อมใช้งาน ผู้ช่วยหลักต้องเป็น Codex และระบบจะไม่นำ Claude Code หรือ Google Antigravity ไปตอบลูกค้าจริง หน้าตั้งค่าจะแสดง `UNVERIFIED` พร้อมเหตุผลและปิดตัวเลือกไว้ (Claude Code จำกัดตามข้อกำหนดผู้ให้บริการ และ Google Antigravity ยังไม่มี integration/หลักฐานสิทธิ์) ไม่มี API key หรือ API credits เป็นทางสำรอง
+- Stripe order workflow ใช้ test keys และ Price ID จากบัญชีเดียวกัน ตั้ง `STRIPE_CHECKOUT_TEST_ENABLED=true`, `STRIPE_ORDER_TEST_ENABLED=true`, `STRIPE_PUBLISHABLE_KEY`, `STRIPE_SECRET_KEY` และเริ่ม worker ควบคู่ API เพื่อสร้าง/ตรวจ Checkout Session หลัง commit; การเปิด Live ต้องผ่านการอนุมัติแยก
 
 ## Deploy เว็บเดโมบน Vercel
 

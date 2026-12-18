@@ -1,3 +1,4 @@
+import { submitCard } from "./stripe-fields";
 import { expect, test } from "@playwright/test";
 
 test("the return page can recheck a completed Stripe session that is still unpaid", async ({ page }) => {
@@ -83,5 +84,19 @@ test("Stripe test page mounts the configured form and reports the verified resul
   await expect(page.locator('head script[src="https://js.stripe.com/dahlia/stripe.js"]')).toHaveCount(1);
   await page.getByRole("button", { name: "เปิดแบบฟอร์มชำระเงิน" }).click();
   await page.getByRole("button", { name: "pk_test_example expanded #0570de" }).click();
+  await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
+});
+
+test("Stripe Test Mode declines a card then confirms the demo Price in the iframe", async ({ page }) => {
+  test.skip(process.env.STRIPE_FORM_E2E !== "true", "Requires an isolated HTTPS Stripe test stack");
+  test.setTimeout(90_000);
+  await page.goto("/stripe-checkout");
+  await page.locator("section[aria-labelledby=stripe-test-heading] button").click();
+  await expect(page.locator("#checkout-form iframe").first()).toBeVisible();
+  await submitCard(page, "4000000000000002");
+  await expect(page.getByRole("alert")).toContainText("ยืนยันรายการไม่สำเร็จ");
+  await expect(page).toHaveURL(/\/stripe-checkout$/);
+  await submitCard(page, "4242424242424242");
+  await expect(page).toHaveURL(/\/stripe-checkout\/return\?/);
   await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
 });

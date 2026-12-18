@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ai_orchestrator::chat::{
-    Agent, AgentId, CustomerIntent, Language, LlmProvider, MockLlm, ModelInput, Proposal,
+    Agent, AgentId, CodexLlm, CustomerIntent, Language, LlmProvider, MockLlm, ModelInput, Proposal,
     ProviderError, Reply, Route, SubscriptionState, Turn,
 };
 use application::{
@@ -49,7 +49,10 @@ pub fn routes(state: AppState) -> Router {
     Router::new()
         .route("/api/v1/sessions", post(start_session))
         .route("/api/v1/products", get(list_products))
-        .route("/api/v1/chat/messages", get(chat_history).post(post_chat))
+        .route(
+            "/api/v1/chat/messages",
+            get(chat_history).post(post_chat).delete(clear_chat),
+        )
         .route("/api/v1/events", get(sse_events))
         .route("/api/v1/cart", get(read_cart))
         .route("/api/v1/cart/items", post(update_cart))
@@ -1003,6 +1006,38 @@ async fn chat_history(
     Ok(json_response(StatusCode::OK, &Value::Array(messages), None))
 }
 
+async fn clear_chat(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let session = authenticate_web_mutation(&state, &headers).await?;
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    sqlx::query("SELECT id FROM sessions WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(session.session_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    sqlx::query("DELETE FROM chat_messages WHERE session_id = $1")
+        .bind(session.session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    sqlx::query(
+        "DELETE FROM session_events
+         WHERE session_id = $1 AND kind IN ('message.delta', 'message.completed')",
+    )
+    .bind(session.session_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    tx.commit().await.map_err(|_| ApiError::internal())?;
+    Ok(json_response(
+        StatusCode::OK,
+        &json!({"cleared": true}),
+        None,
+    ))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PostChatBody {
@@ -1039,8 +1074,8 @@ async fn post_chat(
 
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let inserted: Option<Uuid> = sqlx::query_scalar(
-        "INSERT INTO chat_messages (session_id, client_message_id, role, body)
-         VALUES ($1, $2, 'USER', $3)
+        "INSERT INTO chat_messages (session_id, client_message_id, role, body, created_at)
+         VALUES ($1, $2, 'USER', $3, clock_timestamp())
          ON CONFLICT (session_id, client_message_id) DO NOTHING
          RETURNING id",
     )
@@ -1064,14 +1099,29 @@ async fn post_chat(
             .await
             .map_err(|_| ApiError::internal())?;
             let settings = crate::assistant_settings::load(&mut tx).await?;
-            let order: Vec<_> = settings.as_ref().map_or_else(
-                || vec![AgentId::Claude, AgentId::Codex],
+            let mut order: Vec<_> = settings.as_ref().map_or_else(
+                || vec![AgentId::Codex, AgentId::Claude, AgentId::Gemini],
                 |settings| settings.agents().collect(),
             );
+            let codex_bin = crate::codex_bin_path();
+            let codex_model = settings
+                .as_ref()
+                .and_then(|settings| settings.model_for(AgentId::Codex))
+                .unwrap_or("default");
+            let codex = CodexLlm {
+                bin: codex_bin,
+                model: (codex_model != "default").then(|| codex_model.to_owned()),
+            };
+            let verified_codex = state.config.codex_agent_enabled;
+            if verified_codex {
+                order.retain(|id| *id == AgentId::Codex);
+            }
             let agents: Vec<_> = order.into_iter().enumerate().map(|(index, id)| Agent {
                 id,
                 subscription: SubscriptionState::Ready,
-                provider: if index == 0 && state.config.mock_quota_exhausted {
+                provider: if id == AgentId::Codex && verified_codex {
+                    &codex as &dyn LlmProvider
+                } else if index == 0 && state.config.mock_quota_exhausted {
                     &QuotaFixture as &dyn LlmProvider
                 } else {
                     &MockLlm
@@ -1096,8 +1146,8 @@ async fn post_chat(
             };
             let reply_client_id = format!("assistant:{client_msg_id}");
             let reply_id: Uuid = sqlx::query_scalar(
-                "INSERT INTO chat_messages (session_id, client_message_id, role, body)
-                 VALUES ($1, $2, 'ASSISTANT', $3) RETURNING id",
+                "INSERT INTO chat_messages (session_id, client_message_id, role, body, created_at)
+                 VALUES ($1, $2, 'ASSISTANT', $3, clock_timestamp()) RETURNING id",
             )
             .bind(session.session_id)
             .bind(&reply_client_id)

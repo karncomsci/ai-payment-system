@@ -49,6 +49,13 @@ export async function post<T>(path: string, data: object, csrf?: string): Promis
   }));
 }
 
+export async function del<T>(path: string, csrf?: string): Promise<T> {
+  return decode<T>(await fetch(`/api/v1${path}`, {
+    method: "DELETE",
+    headers: csrf ? { "X-CSRF-Token": csrf } : {},
+  }));
+}
+
 async function decode<T>(response: Response): Promise<T> {
   if (!response.ok) {
     const data = await response.json().catch(() => null);

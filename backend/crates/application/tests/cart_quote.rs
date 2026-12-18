@@ -294,3 +294,19 @@ async fn carts_and_quotes_use_verified_scope_and_current_checkout_inputs(pool: P
             .unwrap();
     assert_eq!(preserved, (quote.amount_minor, quote.expires_at));
 }
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn catalog_matches_complete_sizes_colors_and_alternative_products(pool: PgPool) {
+    sqlx::raw_sql(include_str!("../../../seeds/mock.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for query in ["unmatched", "black tee L", "brandnew", "a"] {
+        assert!(search_products(&pool, query).await.unwrap().is_empty());
+    }
+    let matches = search_products(&pool, "เสื้อยืดสีดำ ไซซ์ M AND navy hoodie")
+        .await
+        .unwrap();
+    let skus: Vec<_> = matches.iter().map(|item| item.sku.as_str()).collect();
+    assert_eq!(skus, ["tee-black-m", "hoodie-navy-m"]);
+}

@@ -52,7 +52,7 @@ impl Default for ProviderModels {
     fn default() -> Self {
         Self {
             claude_code: "sonnet".into(),
-            codex: "gpt-5-codex".into(),
+            codex: "default".into(),
             google_antigravity: "gemini-2.5-pro".into(),
         }
     }
@@ -61,14 +61,19 @@ impl Default for ProviderModels {
 impl ProviderModels {
     fn is_allowed(&self) -> bool {
         matches!(self.claude_code.as_str(), "sonnet" | "opus" | "haiku")
-            && matches!(
-                self.codex.as_str(),
-                "gpt-5-codex" | "gpt-5" | "codex-mini-latest"
-            )
+            && matches!(self.codex.as_str(), "default" | "gpt-6.3-astra")
             && matches!(
                 self.google_antigravity.as_str(),
                 "gemini-2.5-pro" | "gemini-2.5-flash" | "gemini-2.0-flash"
             )
+    }
+
+    /// Brings previously stored unsupported Codex choices back to the account default.
+    fn normalized(mut self) -> Self {
+        if !matches!(self.codex.as_str(), "default" | "gpt-6.3-astra") {
+            self.codex = "default".into();
+        }
+        self
     }
 }
 
@@ -95,6 +100,8 @@ pub(crate) struct Settings {
     provider_order: Vec<String>,
     pub(crate) automatic_fallback: bool,
     provider_models: ProviderModels,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) codex_available: Option<bool>,
 }
 
 impl From<SettingsRow> for Settings {
@@ -103,7 +110,8 @@ impl From<SettingsRow> for Settings {
             version: row.version,
             provider_order: row.provider_order,
             automatic_fallback: row.automatic_fallback,
-            provider_models: row.provider_models.0,
+            provider_models: row.provider_models.0.normalized(),
+            codex_available: None,
         }
     }
 }
@@ -118,6 +126,15 @@ impl Settings {
                 "google_antigravity" => Some(AgentId::Gemini),
                 _ => None,
             })
+    }
+
+    pub(crate) fn model_for(&self, id: AgentId) -> Option<&str> {
+        match id {
+            AgentId::Claude => Some(&self.provider_models.claude_code),
+            AgentId::Codex => Some(&self.provider_models.codex),
+            AgentId::Gemini => Some(&self.provider_models.google_antigravity),
+        }
+        .map(String::as_str)
     }
 }
 
@@ -140,18 +157,23 @@ async fn get_settings(
     authenticate(&state, &headers, &mut tx)
         .await?
         .require_role("OWNER")?;
-    let settings = load(&mut tx).await?.unwrap_or_else(|| Settings {
+    let mut settings = load(&mut tx).await?.unwrap_or_else(|| Settings {
         version: 0,
         provider_order: [
-            Provider::ClaudeCode,
             Provider::Codex,
+            Provider::ClaudeCode,
             Provider::GoogleAntigravity,
         ]
         .map(|provider| provider.as_str().to_owned())
         .to_vec(),
         automatic_fallback: state.config.mock_quota_exhausted,
         provider_models: ProviderModels::default(),
+        codex_available: None,
     });
+    if state.config.codex_agent_enabled {
+        settings.provider_order.sort_by_key(|id| id != "codex");
+        settings.codex_available = Some(true);
+    }
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(json_response(StatusCode::OK, &json!(settings), None))
 }
@@ -169,6 +191,11 @@ async fn save_settings(
     if first == second || first == third || second == third || update.version < 0 {
         return Err(ApiError::bad_request(
             "Each mock provider must appear exactly once",
+        ));
+    }
+    if state.config.codex_agent_enabled && first != Provider::Codex {
+        return Err(ApiError::bad_request(
+            "The primary assistant must be verified for automated replies",
         ));
     }
     if !update.provider_models.is_allowed() {
@@ -224,6 +251,7 @@ async fn save_settings(
             provider_order: names,
             automatic_fallback: update.automatic_fallback,
             provider_models: update.provider_models,
+            codex_available: state.config.codex_agent_enabled.then_some(true),
         }),
         None,
     ))

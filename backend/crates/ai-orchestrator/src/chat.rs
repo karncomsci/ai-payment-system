@@ -21,7 +21,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 const MAX_MESSAGE_BYTES: usize = 4096;
-const MAX_PROPOSAL_BYTES: usize = 4096;
+const MAX_PROPOSAL_BYTES: usize = 16384;
 const PROPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -121,6 +121,163 @@ pub type Proposal<'a> = Pin<Box<dyn Future<Output = Result<String, ProviderError
 
 pub trait LlmProvider: Send + Sync {
     fn propose<'a>(&'a self, input: ModelInput<'a>) -> Proposal<'a>;
+
+    fn timeout(&self) -> Duration {
+        PROPOSAL_TIMEOUT
+    }
+}
+
+/// Runs the local Codex CLI with the signed-in ChatGPT subscription account.
+/// It never needs an OpenAI API key.
+pub struct CodexLlm {
+    pub bin: PathBuf,
+    pub model: Option<String>,
+}
+
+impl LlmProvider for CodexLlm {
+    fn propose<'a>(&'a self, input: ModelInput<'a>) -> Proposal<'a> {
+        Box::pin(async move {
+            let context = serde_json::json!({
+                "language": match input.context.language {
+                    Language::Thai => "th",
+                    Language::English => "en",
+                },
+                "channel": input.context.channel,
+                "message": input.context.message,
+                "cart_version": input.context.cart_version,
+                "line_count": input.context.line_count,
+                "can_confirm": input.context.can_confirm,
+            });
+            let tools = serde_json::to_string(
+                &input
+                    .tool_schemas
+                    .iter()
+                    .map(|(_, schema)| schema)
+                    .collect::<Vec<_>>(),
+            )
+            .map_err(|_| ProviderError::Unavailable)?;
+            let prompt = format!(
+                "{system}\n\n{context_rule}\n\n<context_json>\n{context}\n</context_json>\n\n<allowed_tool_schemas>\n{tools}\n</allowed_tool_schemas>\n\n<response_rule>\nReturn exactly one JSON object that matches one allowed tool schema. Do not add markdown fences or any text outside the JSON object. Never invent prices, stock, payment status, URLs, or discounts.\n</response_rule>",
+                system = input.system_prompt,
+                context_rule = "You choose the next storefront tool. The host executes the tool and owns all transaction facts.",
+                context = context,
+                tools = tools,
+            );
+            call_codex(self, &prompt).await
+        })
+    }
+
+    fn timeout(&self) -> Duration {
+        Duration::from_secs(90)
+    }
+}
+
+async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, ProviderError> {
+    use tokio::{io::AsyncWriteExt, process::Command};
+
+    struct ScratchDir(PathBuf);
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let workdir = std::env::temp_dir().join(format!("saidee-codex-{}", Uuid::new_v4()));
+    tokio::fs::create_dir(&workdir)
+        .await
+        .map_err(|_| ProviderError::Unavailable)?;
+    let _cleanup = ScratchDir(workdir.clone());
+    let output_path = workdir.join("last-message.json");
+
+    let mut command = Command::new(&provider.bin);
+    // The CLI needs its own login and runtime, never the store's credentials.
+    command.env_clear();
+    for key in [
+        "PATH",
+        "HOME",
+        "USERPROFILE",
+        "CODEX_HOME",
+        "SystemRoot",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    command
+        .arg("exec")
+        .arg("-c")
+        .arg("forced_login_method=chatgpt")
+        .arg("-c")
+        .arg("shell_environment_policy.inherit=none")
+        .arg("--ephemeral")
+        .arg("--ignore-user-config")
+        .arg("--skip-git-repo-check")
+        .arg("-c")
+        .arg("approval_policy=never")
+        .arg("--sandbox")
+        .arg("read-only")
+        .arg("--color")
+        .arg("never")
+        .arg("-C")
+        .arg(&workdir)
+        .arg("-o")
+        .arg(&output_path)
+        .arg("-")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    if let Some(model) = provider.model.as_deref()
+        && !model.is_empty()
+        && model != "default"
+    {
+        command.arg("-m").arg(model);
+    }
+
+    let mut child = command.spawn().map_err(|_| ProviderError::Unavailable)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(prompt.as_bytes())
+            .await
+            .map_err(|_| ProviderError::Unavailable)?;
+        drop(stdin);
+    }
+    let output = child
+        .wait_with_output()
+        .await
+        .map_err(|_| ProviderError::Unavailable)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if stderr.contains("login") || stderr.contains("unauthorized") || stderr.contains("auth") {
+            return Err(ProviderError::LoginRequired);
+        }
+        return Err(ProviderError::Unavailable);
+    }
+    let raw = tokio::fs::read_to_string(&output_path)
+        .await
+        .map_err(|_| ProviderError::Unavailable)?;
+    Ok(extract_json_object(raw.trim()).unwrap_or_else(|| raw.trim().to_owned()))
+}
+
+fn extract_json_object(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let without_fence = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .and_then(|inner| inner.strip_suffix("```"))
+        .map(str::trim)
+        .unwrap_or(trimmed);
+    if without_fence.starts_with('{') && without_fence.ends_with('}') {
+        return Some(without_fence.to_owned());
+    }
+    let start = without_fence.find('{')?;
+    let end = without_fence.rfind('}')?;
+    (end > start).then(|| without_fence[start..=end].to_owned())
 }
 
 /// Deterministic local provider. It never contacts an external service.
@@ -459,7 +616,7 @@ impl<'a> Chat<'a> {
                 tool_schemas: &schemas,
             };
             let Ok(Ok(proposal)) =
-                tokio::time::timeout(PROPOSAL_TIMEOUT, agent.provider.propose(input)).await
+                tokio::time::timeout(agent.provider.timeout(), agent.provider.propose(input)).await
             else {
                 continue;
             };

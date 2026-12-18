@@ -10,7 +10,8 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="th">
-      <body className="min-h-screen bg-loom-paper font-sans text-loom-ink">
+      {/* Browser extensions can add attributes to <body> before hydration. */}
+      <body className="min-h-screen bg-loom-paper font-sans text-loom-ink" suppressHydrationWarning>
         {children}
       </body>
     </html>

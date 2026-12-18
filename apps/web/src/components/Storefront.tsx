@@ -8,7 +8,7 @@ import { PaymentCard } from "./PaymentCard";
 import { QuoteReview } from "./QuoteReview";
 import { ReceiptPrompt } from "./ReceiptPrompt";
 import {
-  ApiFailure, baht, post, read, type Action, type Cart, type Change, type ChatMessage,
+  ApiFailure, baht, del, post, read, type Action, type Cart, type Change, type ChatMessage,
   type Language, type Method, type Order, type Payment, type Product, type Quote,
 } from "../lib/checkout";
 import { connectStorefrontEvents, type StorefrontEvent } from "../lib/events";
@@ -411,6 +411,18 @@ export function Storefront() {
     finally { setSending(false); }
   }
 
+  async function clearChat() {
+    if (!ready || sending) return;
+    setError("");
+    try {
+      await del<{ cleared: boolean }>("/chat/messages", csrf.current);
+      seenMessages.current.clear();
+      draftRequest.current = null;
+      setChat([]);
+      setChatDraft("");
+    } catch (failure) { showError(failure); }
+  }
+
   return (
     <div lang={language}>
       <header className="shop-header">
@@ -524,6 +536,7 @@ export function Storefront() {
         onToggle={setChatOpen}
         onDraftChange={setChatDraft}
         onSendText={sendChatText}
+        onClearChat={clearChat}
         onAddToCart={changeQuantity}
         getCsrfToken={() => csrf.current}
         onFocusCatalogSearch={(q) => {
