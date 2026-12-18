@@ -208,6 +208,12 @@ async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, Provide
             command.env(key, value);
         }
     }
+    // Containers that block bubblewrap user namespaces (for example Vercel) can opt
+    // into the container boundary explicitly; local runs keep the read-only sandbox.
+    let sandbox = match std::env::var("CODEX_SANDBOX").as_deref() {
+        Ok("danger-full-access") => "danger-full-access",
+        _ => "read-only",
+    };
     command
         .arg("exec")
         .arg("-c")
@@ -220,7 +226,7 @@ async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, Provide
         .arg("-c")
         .arg("approval_policy=never")
         .arg("--sandbox")
-        .arg("read-only")
+        .arg(sandbox)
         .arg("--color")
         .arg("never")
         .arg("-C")
@@ -239,7 +245,10 @@ async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, Provide
         command.arg("-m").arg(model);
     }
 
-    let mut child = command.spawn().map_err(|_| ProviderError::Unavailable)?;
+    let mut child = command.spawn().map_err(|error| {
+        eprintln!("codex spawn failed: {error}");
+        ProviderError::Unavailable
+    })?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin
             .write_all(prompt.as_bytes())
@@ -252,7 +261,21 @@ async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, Provide
         .await
         .map_err(|_| ProviderError::Unavailable)?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        let raw_stderr = String::from_utf8_lossy(&output.stderr);
+        let detail: String = raw_stderr
+            .lines()
+            .rev()
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .chars()
+            .take(400)
+            .collect();
+        eprintln!(
+            "codex exec failed: status={} stderr={detail}",
+            output.status
+        );
+        let stderr = raw_stderr.to_ascii_lowercase();
         if stderr.contains("login") || stderr.contains("unauthorized") || stderr.contains("auth") {
             return Err(ProviderError::LoginRequired);
         }
@@ -615,11 +638,20 @@ impl<'a> Chat<'a> {
                 context,
                 tool_schemas: &schemas,
             };
-            let Ok(Ok(proposal)) =
-                tokio::time::timeout(agent.provider.timeout(), agent.provider.propose(input)).await
-            else {
-                continue;
-            };
+            let proposal =
+                match tokio::time::timeout(agent.provider.timeout(), agent.provider.propose(input))
+                    .await
+                {
+                    Ok(Ok(proposal)) => proposal,
+                    Ok(Err(error)) => {
+                        eprintln!("assistant provider failed: {error:?}");
+                        continue;
+                    }
+                    Err(_) => {
+                        eprintln!("assistant provider timed out");
+                        continue;
+                    }
+                };
             if proposal.len() <= MAX_PROPOSAL_BYTES
                 && let Ok(decision) = serde_json::from_str::<Decision>(&proposal)
                 && schemas
