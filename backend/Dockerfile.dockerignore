@@ -1,6 +1,7 @@
 **
 !backend/
 !backend/Cargo.toml
+!backend/docker-entrypoint.sh
 !backend/Cargo.lock
 !backend/rust-toolchain.toml
 !backend/crates/
