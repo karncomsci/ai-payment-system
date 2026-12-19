@@ -64,10 +64,13 @@ export function PromptPayCard({ qrRef, orderId, amountMinor, expiresAt, language
         <div><dt>{th ? "ยอดชำระ" : "Amount"}</dt><dd data-testid="promptpay-amount">{baht(amountMinor, language)}</dd></div>
         <div><dt>{th ? "ใช้ได้ถึง" : "Valid until"}</dt><dd data-testid="promptpay-expiry"><time dateTime={expiresAt}>{expiry}</time></dd></div>
       </dl>
+      <p className="muted-text" data-testid="promptpay-disclaimer">
+        {th ? "ไม่ใช่ QR สำหรับโอนเงินจริง" : "Not a real transfer QR"}
+      </p>
       <p className="promptpay-instruction" data-testid="promptpay-instruction">
         {th
-          ? "สแกน QR นี้ด้วยแอปธนาคารเพื่อชำระเงิน"
-          : "Scan this QR with your banking app to pay."}
+          ? "สแกน QR นี้ด้วยแอปธนาคารบนอุปกรณ์เครื่องเดียวเพื่อชำระเงิน"
+          : "Scan this QR with your banking app on a single device to pay."}
       </p>
       {expired && <p className="muted-text" role="status">{th ? "QR หมดอายุแล้ว" : "The QR has expired"}</p>}
     </div>

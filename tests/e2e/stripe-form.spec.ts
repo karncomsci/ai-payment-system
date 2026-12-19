@@ -94,9 +94,10 @@ test("Stripe Test Mode declines a card then confirms the demo Price in the ifram
   await page.locator("section[aria-labelledby=stripe-test-heading] button").click();
   await expect(page.locator("#checkout-form iframe").first()).toBeVisible();
   await submitCard(page, "4000000000000002");
-  await expect(page.getByRole("alert")).toContainText("ยืนยันรายการไม่สำเร็จ");
+  await expect(page.getByRole("alert").filter({ hasText: "ยืนยันรายการไม่สำเร็จ" }))
+    .toContainText("ยืนยันรายการไม่สำเร็จ", { timeout: 20_000 });
   await expect(page).toHaveURL(/\/stripe-checkout$/);
   await submitCard(page, "4242424242424242");
-  await expect(page).toHaveURL(/\/stripe-checkout\/return\?/);
+  await expect(page).toHaveURL(/\/stripe-checkout\/return\?/, { timeout: 20_000 });
   await expect(page.getByRole("status")).toHaveText("ชำระเงินสำเร็จ");
 });

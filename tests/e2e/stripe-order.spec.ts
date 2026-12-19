@@ -1,6 +1,31 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { stripeField, submitCard } from "./stripe-fields";
 import { openStorefront } from "./storefront";
+
+function repoRoot(): string {
+  let dir = process.cwd();
+  while (!existsSync(path.join(dir, "compose.yaml"))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error(`compose.yaml not found above ${process.cwd()}`);
+    dir = parent;
+  }
+  return dir;
+}
+
+function runHelper(script: string, ...args: string[]): string {
+  return execFileSync(
+    process.execPath,
+    [path.join(repoRoot(), "scripts", script), ...args],
+    { cwd: repoRoot(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  ).trim();
+}
+
+test.beforeEach(() => {
+  runHelper("reset-mock-stack.mjs");
+});
 
 async function reserveStripeOrder(page: Page) {
   await openStorefront(page);

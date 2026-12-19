@@ -2,7 +2,7 @@
 // instead of a Next.js rewrite because rewrites buffer streaming responses,
 // which breaks the SSE event stream (T029/T030).
 
-const apiOrigin = process.env.API_ORIGIN ?? "http://127.0.0.1:8080";
+const apiOrigin = process.env.API_ORIGIN ?? "http://api:8080";
 
 type Context = { params: Promise<{ path: string[] }> };
 

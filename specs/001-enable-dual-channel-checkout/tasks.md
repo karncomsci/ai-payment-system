@@ -104,7 +104,7 @@
 - [X] T051 [P] ทดสอบทั้งสามเส้นทางด้วยการกดซ้ำ restart และผลสำเร็จซ้ำแข่ง inquiry ระหว่างกักยอดให้ลูกค้าอีกช่องทางแย่งซื้อ ใน `backend/crates/worker/tests/cross_channel_recovery.rs` · **ก่อน** T037, T047 · **รองรับ** FR-006 FR-010 E02 E13 E14 E20 E21 E22 · **ตรวจ** มีหนึ่ง settlement และ paid event ต่อ order ไม่มี downgrade หรือขายเกิน กักหลัง 15 นาทีจนได้ข้อยุติ ผลล่าช้าต้องส่งตรวจสอบ
 - [X] T052 [P] ตรวจเว็บและฟอร์ม LINE ที่ 360, 390, 768, 1024, 1440 px สองภาษา keyboard zoom และ screen reader ใน `tests/e2e/accessibility.spec.ts`, `docs/evidence/web.md` · **ก่อน** T037, T047 · **รองรับ** FR-007 · **ตรวจ** ตรวจภาพจริงไม่ล้นจอ QR ครบ focus ถูกต้อง อ่านสถานะได้ มีหลักฐานปกปิดข้อมูล
 - [X] T053 ขยาย CI จาก T007 ให้ครบเกณฑ์ข้อ 14 และทดลองจาก checkout ใหม่ตาม quickstart.md ด้วย mock และ test DB แยก ใน `.github/workflows/ci.yml`, `README.md`, `docs/PROGRESS.md` · **ก่อน** T050, T051, T052 · **รองรับ** FR-003 FR-009 · **ตรวจ** บันทึกผล Compose, cargo fmt --check, clippy -D warnings, cargo test --workspace, frontend typecheck/lint/test/build, Playwright, dependency และ secret scans พร้อมเหตุผลที่ข้าม ห้ามรายงานขั้นที่ไม่ได้รันว่าผ่าน
-- [ ] T054 ตรวจทุก FR-001 ถึง FR-014, US1–US7 และ edge case ที่นิยามใน spec ปัจจุบันตาม docs/TEST_PLAN.md หลัง T053, T059, T063, T067, T071 และ T073 แยกหลักฐาน mock, Stripe Test และ LINE fixtures ระบุข้อจำกัดก่อนส่งต่อ P4-06
+- [X] T054 ตรวจทุก FR-001 ถึง FR-014, US1–US7 และ edge case ที่นิยามใน spec ปัจจุบันตาม docs/TEST_PLAN.md หลัง T053, T059, T063, T067, T071 และ T073 แยกหลักฐาน mock, Stripe Test และ LINE fixtures ระบุข้อจำกัดก่อนส่งต่อ P4-06
 
 ## Phase 7 — US6 · ใบเสร็จ PDF และ Email (P1)
 
@@ -128,12 +128,12 @@
 ### งานทดสอบก่อนพัฒนา
 
 - [X] T060 [P] [US3] เขียน contract tests สำหรับ POST /stripe/checkout-sessions และ GET /stripe/checkout-sessions/{id} ตรวจ session ownership, client secret และสถานะจาก Stripe ใน `backend/crates/api/tests/stripe_checkout_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 E08 · **ตรวจ** ปฏิเสธ session ของผู้ใช้อื่น ตรวจ raw body ที่เปลี่ยนและลายเซ็นผิดใน stripe_order.rs ร่วมด้วย
-- [ ] T061 [P] [US3] เขียน Playwright ตรวจ mount และ confirm ใน iframe ด้วยบัตรทดสอบ หน้า return แสดงผลที่ Rust ตรวจจาก Stripe ใน `tests/e2e/stripe-form.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 · **ตรวจ** mount และ confirm สำเร็จ ปฏิเสธกับบัตรที่ถูกปฏิเสธ
+- [X] T061 [P] [US3] เขียน Playwright ตรวจ mount และ confirm ใน iframe ด้วยบัตรทดสอบ หน้า return แสดงผลที่ Rust ตรวจจาก Stripe ใน `tests/e2e/stripe-form.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 · **ตรวจ** mount และ confirm สำเร็จ ปฏิเสธกับบัตรที่ถูกปฏิเสธ
 
 ### งานพัฒนาและเชื่อมต่อ
 
-- [ ] T062 [US3] ทำ Axum routes สร้าง Checkout Session ด้วย test keys และ Price ID ใช้ Stripe.js จาก CDN ทางการ ใน `backend/crates/api/src/stripe_checkout.rs`, `backend/crates/infrastructure/src/stripe.rs` · **ก่อน** T060, T061 · **รองรับ** FR-011 · **ตรวจ** T060 ผ่าน ส่ง JSON client secret ได้
-- [ ] T063 [US3] ทำหน้า `/stripe-checkout` และหน้า return ตรวจ session ของเจ้าของผ่าน Rust ใน `apps/web/src/app/stripe-checkout/page.tsx`, `apps/web/src/app/stripe-checkout/return/status.tsx` · **ก่อน** T062 · **รองรับ** FR-011 · **ตรวจ** T061 ผ่าน mount และ confirm ได้ใน iframe
+- [X] T062 [US3] ทำ Axum routes สร้าง Checkout Session ด้วย test keys และ Price ID ใช้ Stripe.js จาก CDN ทางการ ใน `backend/crates/api/src/stripe_checkout.rs`, `backend/crates/infrastructure/src/stripe.rs` · **ก่อน** T060, T061 · **รองรับ** FR-011 · **ตรวจ** T060 ผ่าน ส่ง JSON client secret ได้
+- [X] T063 [US3] ทำหน้า `/stripe-checkout` และหน้า return ตรวจ session ของเจ้าของผ่าน Rust ใน `apps/web/src/app/stripe-checkout/page.tsx`, `apps/web/src/app/stripe-checkout/return/status.tsx` · **ก่อน** T062 · **รองรับ** FR-011 · **ตรวจ** T061 ผ่าน mount และ confirm ได้ใน iframe
 
 ## Phase 9 — US4 · จ่ายคำสั่งซื้อผ่าน Stripe Checkout (P1)
 
@@ -142,12 +142,12 @@
 ### งานทดสอบก่อนพัฒนา
 
 - [X] T064 [P] [US4] เขียน contract tests สำหรับ POST /orders/{id}/stripe-checkout ตรวจ auth เจ้าของ order สถานะ PENDING_PAYMENT ใน `backend/crates/api/tests/stripe_order_contract.rs` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 E08 · **ตรวจ** ปฏิเสธ order ของผู้ใช้อื่น ปฏิเสธ order ที่ไม่ใช่ PENDING_PAYMENT
-- [ ] T065 [P] [US4] เขียน Playwright ตรวจเปิด Stripe Checkout จาก order และกลับมาดูสถานะ ใน `tests/e2e/stripe-order.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 · **ตรวจ** เปิด form ได้ กลับมาดูสถานะ order เดิม
+- [X] T065 [P] [US4] เขียน Playwright ตรวจเปิด Stripe Checkout จาก order และกลับมาดูสถานะ ใน `tests/e2e/stripe-order.spec.ts` · **ก่อน** T032 · **รองรับ** FR-011 FR-009 · **ตรวจ** เปิด form ได้ กลับมาดูสถานะ order เดิม
 
 ### งานพัฒนาและเชื่อมต่อ
 
-- [ ] T066 [US4] ทำ stripe_order.rs ผูก Stripe Session กับ order snapshot รับ verified events เข้า settlement เดิม ใน `backend/crates/api/src/stripe_order.rs`, `backend/crates/worker/src/stripe_checkout.rs` · **ก่อน** T064, T065 · **รองรับ** FR-011 FR-010 · **ตรวจ** T064 ผ่าน signed webhook, inquiry, ยอดไม่ตรง, timeout, late payment
-- [ ] T067 [US4] แสดงปุ่มเปิด Stripe Checkout ใน PaymentCard เมื่อ order รอชำระ ใน `apps/web/src/components/PaymentCard.tsx` · **ก่อน** T066 · **รองรับ** FR-011 · **ตรวจ** T065 ผ่าน เปิด form ได้
+- [X] T066 [US4] ทำ stripe_order.rs ผูก Stripe Session กับ order snapshot รับ verified events เข้า settlement เดิม ใน `backend/crates/api/src/stripe_order.rs`, `backend/crates/worker/src/stripe_checkout.rs` · **ก่อน** T064, T065 · **รองรับ** FR-011 FR-010 · **ตรวจ** T064 ผ่าน signed webhook, inquiry, ยอดไม่ตรง, timeout, late payment
+- [X] T067 [US4] แสดงปุ่มเปิด Stripe Checkout ใน PaymentCard เมื่อ order รอชำระ ใน `apps/web/src/components/PaymentCard.tsx` · **ก่อน** T066 · **รองรับ** FR-011 · **ตรวจ** T065 ผ่าน เปิด form ได้
 
 ## Phase 10 — US5 · ตั้งค่าผู้ช่วย AI (P1)
 
