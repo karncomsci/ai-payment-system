@@ -606,6 +606,75 @@ fn mcp_server_bin() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
+// Security hardening: rate limits and concurrency caps
+// ---------------------------------------------------------------------------
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn repeated_session_creation_is_rate_limited(pool: PgPool) {
+    let router = test_router(&pool);
+    for _ in 0..60 {
+        let reply = send(
+            &router,
+            Method::POST,
+            "/api/v1/sessions",
+            Some(WEB_ORIGIN),
+            None,
+            None,
+            &[],
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::CREATED);
+    }
+    let blocked = send(
+        &router,
+        Method::POST,
+        "/api/v1/sessions",
+        Some(WEB_ORIGIN),
+        None,
+        None,
+        &[],
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(blocked.json()["code"], "RATE_LIMITED");
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn concurrent_event_streams_are_capped_per_session(pool: PgPool) {
+    let router = test_router(&pool);
+    let session = start_web_session(&router).await;
+    let open_stream = |router: Router, cookie: String| async move {
+        router
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/api/v1/events")
+                    .header(header::COOKIE, cookie)
+                    .header(header::ACCEPT, "text/event-stream")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    };
+
+    let mut streams = Vec::new();
+    for _ in 0..4 {
+        let response = open_stream(router.clone(), session.cookie.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        streams.push(response);
+    }
+    let blocked = open_stream(router.clone(), session.cookie.clone()).await;
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    drop(streams);
+    let reopened = open_stream(router.clone(), session.cookie.clone()).await;
+    assert_eq!(reopened.status(), StatusCode::OK);
+}
+
+// ---------------------------------------------------------------------------
 // Endpoint Contract Tests (Red before T028/T029, Green when T028/T029 land)
 // ---------------------------------------------------------------------------
 
@@ -828,6 +897,26 @@ async fn full_web_link_openapi_contract_and_cross_session_isolation(pool: PgPool
     ));
     validate_error_schema(cross_addr.json()).unwrap();
 
+    let bad_phone = send(
+        &router,
+        Method::POST,
+        "/api/v1/addresses",
+        Some(WEB_ORIGIN),
+        Some(&buyer_a.cookie),
+        Some(&buyer_a.csrf_token),
+        &[],
+        Some(json!({
+            "cart_id": cart_id,
+            "recipient": "สมชาย ใจดี",
+            "phone": "08123abc",
+            "address": "123 สุขุมวิท",
+            "postal_code": "10110"
+        })),
+    )
+    .await;
+    assert_eq!(bad_phone.status, StatusCode::BAD_REQUEST);
+    validate_error_schema(bad_phone.json()).unwrap();
+
     let addr_reply = send(
         &router,
         Method::POST,
@@ -839,7 +928,7 @@ async fn full_web_link_openapi_contract_and_cross_session_isolation(pool: PgPool
         Some(json!({
             "cart_id": cart_id,
             "recipient": "สมชาย ใจดี",
-            "phone": "0812345678",
+            "phone": "081-234-5678",
             "address": "123 สุขุมวิท",
             "postal_code": "10110"
         })),
@@ -850,6 +939,12 @@ async fn full_web_link_openapi_contract_and_cross_session_isolation(pool: PgPool
     let address_ref = require_non_empty_str(addr_obj, "address_ref")
         .unwrap()
         .to_owned();
+    let stored_phone: String = sqlx::query_scalar("SELECT phone FROM addresses WHERE id = $1")
+        .bind(Uuid::parse_str(&address_ref).unwrap())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored_phone, "0812345678");
 
     // 5. Request quote (`quote`) — client cannot inject amount_minor (`additionalProperties: false`)
     let tampered_quote = send(

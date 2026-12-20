@@ -32,8 +32,8 @@ use crate::{
     events::{append_event, append_session_event, sse_events},
     session::{
         ApiError, AppState, AuthenticatedWebSession, authenticate_web_mutation,
-        authenticate_web_session, issue_web_session, json_response, require_csrf_header,
-        verify_origin,
+        authenticate_web_session, client_rate_key, issue_web_session, json_response,
+        require_csrf_header, verify_origin,
     },
 };
 
@@ -42,8 +42,11 @@ const HOLD_MINUTES: i32 = 15;
 const MAX_CHAT_LEN: usize = 2000;
 const MAX_RECIPIENT_LEN: usize = 200;
 const MAX_PHONE_LEN: usize = 32;
+const PHONE_DIGITS: usize = 10;
 const MAX_ADDRESS_LINE_LEN: usize = 500;
 const MAX_POSTAL_CODE_LEN: usize = 16;
+const SESSION_CREATE_CLIENT_LIMIT: usize = 60;
+const SESSION_CREATE_GLOBAL_LIMIT: usize = 300;
 
 pub fn routes(state: AppState) -> Router {
     Router::new()
@@ -89,6 +92,12 @@ async fn start_session(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     verify_origin(&headers, &state.config.allowed_origin)?;
+    let client = client_rate_key(&headers);
+    state.check_rate_limit_with(
+        &format!("session-create:client:{client}"),
+        SESSION_CREATE_CLIENT_LIMIT,
+    )?;
+    state.check_rate_limit_with("session-create:global", SESSION_CREATE_GLOBAL_LIMIT)?;
     let parsed: StartSessionBody = parse_json(&body)?;
     if parsed.resume {
         match authenticate_web_session(&state, &headers).await {
@@ -339,14 +348,36 @@ struct SaveAddressRequest {
     postal_code: String,
 }
 
-struct ValidatedAddress<'a> {
-    recipient: &'a str,
-    phone: &'a str,
-    address_line: &'a str,
-    postal_code: &'a str,
+struct ValidatedAddress {
+    recipient: String,
+    phone: String,
+    address_line: String,
+    postal_code: String,
 }
 
-fn validate_address_fields(req: &SaveAddressRequest) -> Result<ValidatedAddress<'_>, ApiError> {
+fn normalize_phone(raw: &str) -> Result<String, ApiError> {
+    let mut digits = String::with_capacity(PHONE_DIGITS);
+    for ch in raw.trim().chars() {
+        match ch {
+            '0'..='9' => digits.push(ch),
+            ' ' | '-' => {}
+            _ => {
+                return Err(ApiError::bad_request(
+                    "Phone number must be 10 digits starting with 06, 08 or 09",
+                ));
+            }
+        }
+    }
+    let bytes = digits.as_bytes();
+    if bytes.len() != PHONE_DIGITS || bytes[0] != b'0' || !matches!(bytes[1], b'6' | b'8' | b'9') {
+        return Err(ApiError::bad_request(
+            "Phone number must be 10 digits starting with 06, 08 or 09",
+        ));
+    }
+    Ok(digits)
+}
+
+fn validate_address_fields(req: &SaveAddressRequest) -> Result<ValidatedAddress, ApiError> {
     let recipient = req.recipient.trim();
     let phone = req.phone.trim();
     let address_line = req.address.trim();
@@ -365,10 +396,10 @@ fn validate_address_fields(req: &SaveAddressRequest) -> Result<ValidatedAddress<
         ));
     }
     Ok(ValidatedAddress {
-        recipient,
-        phone,
-        address_line,
-        postal_code,
+        recipient: recipient.to_owned(),
+        phone: normalize_phone(phone)?,
+        address_line: address_line.to_owned(),
+        postal_code: postal_code.to_owned(),
     })
 }
 
@@ -446,10 +477,10 @@ async fn save_address(
     )
     .bind(cart_id)
     .bind(owner_id)
-    .bind(address.recipient)
-    .bind(address.phone)
-    .bind(address.address_line)
-    .bind(address.postal_code)
+    .bind(&address.recipient)
+    .bind(&address.phone)
+    .bind(&address.address_line)
+    .bind(&address.postal_code)
     .bind(service_area)
     .fetch_one(&state.pool)
     .await
@@ -1248,4 +1279,40 @@ fn storefront_reply(reply: &Reply, language: Language) -> String {
         }
     }
     message
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phone_accepts_thai_mobile_digits_and_common_separators() {
+        for (raw, expected) in [
+            ("0812345678", "0812345678"),
+            ("081-234-5678", "0812345678"),
+            (" 081 234 5678 ", "0812345678"),
+            ("0912345678", "0912345678"),
+            ("0612345678", "0612345678"),
+        ] {
+            assert_eq!(normalize_phone(raw).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn phone_rejects_non_mobile_or_malformed_numbers() {
+        for raw in [
+            "",
+            "08123",
+            "08123456789",
+            "0212345678",
+            "0012345678",
+            "08123abc",
+            "+66812345678",
+            "081-234-56789",
+            "081234567a",
+        ] {
+            let error = normalize_phone(raw).unwrap_err();
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+        }
+    }
 }

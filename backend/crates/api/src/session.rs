@@ -12,6 +12,7 @@ use application::identity::{ChannelBinding, Principal, Session, VerifiedIdentity
 use axum::response::{IntoResponse, Response};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
+use hmac::{Hmac, Mac};
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use infrastructure::mailer::MockReceiptMailer;
 use rand::RngCore;
@@ -22,12 +23,16 @@ use uuid::Uuid;
 
 use crate::ApiConfig;
 
+type HmacSha256 = Hmac<Sha256>;
+
 const SESSION_COOKIE_NAME: &str = "session";
 const SESSION_TTL_HOURS: i64 = 24;
 const RATE_LIMIT_WINDOW: StdDuration = StdDuration::from_secs(60);
 const RATE_LIMIT_MAX_REQUESTS: usize = 120;
 const RATE_LIMIT_MAX_BUCKETS: usize = 4096;
 const RATE_LIMIT_PRUNE_EVERY: u32 = 256;
+const MAX_SSE_TOTAL: usize = 256;
+const MAX_SSE_PER_SESSION: usize = 4;
 const RECEIPT_DEDUPE_TTL: StdDuration = StdDuration::from_secs(60 * 60);
 const RECEIPT_DEDUPE_MAX_ENTRIES: usize = 4096;
 
@@ -147,6 +152,50 @@ impl<T: Eq + Hash + Clone> TtlDedupeSet<T> {
     }
 }
 
+#[derive(Default)]
+struct SseSlots {
+    total: usize,
+    per_session: HashMap<Uuid, usize>,
+}
+
+impl SseSlots {
+    fn try_acquire(&mut self, session_id: Uuid) -> bool {
+        let active = self.per_session.get(&session_id).copied().unwrap_or(0);
+        if self.total >= MAX_SSE_TOTAL || active >= MAX_SSE_PER_SESSION {
+            return false;
+        }
+        self.total += 1;
+        *self.per_session.entry(session_id).or_insert(0) += 1;
+        true
+    }
+
+    fn release(&mut self, session_id: Uuid) {
+        self.total = self.total.saturating_sub(1);
+        if let Some(active) = self.per_session.get_mut(&session_id) {
+            *active = active.saturating_sub(1);
+            if *active == 0 {
+                self.per_session.remove(&session_id);
+            }
+        }
+    }
+}
+
+/// RAII permit for one live SSE response; dropping the stream releases the slot.
+pub struct SsePermit {
+    session_id: Uuid,
+    slots: Arc<Mutex<SseSlots>>,
+}
+
+impl Drop for SsePermit {
+    fn drop(&mut self) {
+        let mut slots = self
+            .slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        slots.release(self.session_id);
+    }
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
@@ -155,6 +204,7 @@ pub struct AppState {
     pub mailer: MockReceiptMailer,
     csrf_salt: [u8; 32],
     rate_limiter: Arc<Mutex<SlidingWindowLimiter>>,
+    sse_slots: Arc<Mutex<SseSlots>>,
     receipt_email_dedupe: Arc<Mutex<TtlDedupeSet<(Uuid, Uuid, String)>>>,
 }
 
@@ -217,6 +267,7 @@ impl AppState {
             mailer,
             csrf_salt,
             rate_limiter: Arc::new(Mutex::new(SlidingWindowLimiter::new())),
+            sse_slots: Arc::new(Mutex::new(SseSlots::default())),
             receipt_email_dedupe: Arc::new(Mutex::new(TtlDedupeSet::new(
                 RECEIPT_DEDUPE_TTL,
                 RECEIPT_DEDUPE_MAX_ENTRIES,
@@ -257,16 +308,15 @@ impl AppState {
     }
 
     pub fn check_rate_limit(&self, key: &str) -> Result<(), ApiError> {
+        self.check_rate_limit_with(key, RATE_LIMIT_MAX_REQUESTS)
+    }
+
+    pub fn check_rate_limit_with(&self, key: &str, limit: usize) -> Result<(), ApiError> {
         let mut limiter = self
             .rate_limiter
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !limiter.check(
-            key,
-            RATE_LIMIT_MAX_REQUESTS,
-            RATE_LIMIT_WINDOW,
-            Instant::now(),
-        ) {
+        if !limiter.check(key, limit.max(1), RATE_LIMIT_WINDOW, Instant::now()) {
             return Err(ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "RATE_LIMITED",
@@ -277,14 +327,56 @@ impl AppState {
         Ok(())
     }
 
-    pub fn derive_csrf(&self, session_id: Uuid, cookie_hash: &[u8]) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"loom-csrf-v1:");
-        hasher.update(self.csrf_salt);
-        hasher.update(session_id.as_bytes());
-        hasher.update(cookie_hash);
-        URL_SAFE_NO_PAD.encode(hasher.finalize())
+    pub fn try_acquire_sse(&self, session_id: Uuid) -> Result<SsePermit, ApiError> {
+        let mut slots = self
+            .sse_slots
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !slots.try_acquire(session_id) {
+            return Err(ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "RATE_LIMITED",
+                "Too many concurrent event streams",
+                true,
+            ));
+        }
+        drop(slots);
+        Ok(SsePermit {
+            session_id,
+            slots: Arc::clone(&self.sse_slots),
+        })
     }
+
+    pub fn derive_csrf(&self, session_id: Uuid, cookie_hash: &[u8]) -> String {
+        let mut mac =
+            HmacSha256::new_from_slice(&self.csrf_salt).expect("HMAC accepts any 32-byte key");
+        mac.update(b"loom-csrf-v1:");
+        mac.update(session_id.as_bytes());
+        mac.update(cookie_hash);
+        URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+    }
+}
+
+/// Coarse client identifier for endpoint rate limits behind the same-origin proxy.
+/// The API is internal; untrusted values are bounded to keep limiter keys small.
+pub fn client_rate_key(headers: &HeaderMap) -> String {
+    headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|value| value.to_str().ok())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or("unknown")
+        .chars()
+        .take(64)
+        .collect()
 }
 
 /// OpenAPI `#/components/schemas/Error` response (`additionalProperties: false`).
@@ -625,5 +717,25 @@ mod tests {
         assert!(dedupe.claim("req-d", expired));
         assert_eq!(dedupe.len(), 1);
         assert!(!dedupe.claim("req-d", expired));
+    }
+
+    #[test]
+    fn sse_slots_enforce_per_session_and_global_limits_and_release() {
+        let mut slots = SseSlots::default();
+        let session_a = Uuid::new_v4();
+        let session_b = Uuid::new_v4();
+        for _ in 0..MAX_SSE_PER_SESSION {
+            assert!(slots.try_acquire(session_a));
+        }
+        assert!(!slots.try_acquire(session_a));
+        assert!(slots.try_acquire(session_b));
+        slots.release(session_a);
+        assert!(slots.try_acquire(session_a));
+        while slots.total < MAX_SSE_TOTAL {
+            assert!(slots.try_acquire(Uuid::new_v4()));
+        }
+        assert!(!slots.try_acquire(Uuid::new_v4()));
+        slots.release(session_a);
+        assert!(slots.try_acquire(Uuid::new_v4()));
     }
 }

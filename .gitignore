@@ -19,7 +19,6 @@ playwright-report/
 test-results/
 tools/
 design-system/
-docs/
 *.tsbuildinfo
 *.log
 # Editors and OS

@@ -427,6 +427,9 @@ paths:
                 phone:
                   type: string
                   minLength: 1
+                  maxLength: 32
+                  description: Thai mobile number, 10 digits starting with 06, 08 or 09; spaces and hyphens are accepted and stored as digits.
+                  example: "0812345678"
                 address:
                   type: string
                   minLength: 1

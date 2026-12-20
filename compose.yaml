@@ -31,7 +31,9 @@ services:
     environment:
       <<: *mock-environment
       API_BIND_ADDR: 0.0.0.0:8080
-      DATABASE_URL: postgres://commerce:local-dev-only@db:5432/commerce
+      # Runtime login has DML only; schema migrations use the owner connection.
+      MIGRATION_DATABASE_URL: postgres://commerce:local-dev-only@db:5432/commerce
+      DATABASE_URL: postgres://commerce_app:local-app-only@db:5432/commerce
       SEED_MOCK_CATALOG: "true"
       WEB_ALLOWED_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
       MOCK_CHECKOUT_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
@@ -46,7 +48,6 @@ services:
       CODEX_AGENT_ENABLED: "${CODEX_AGENT_ENABLED:-false}"
       CODEX_AUTOMATION_VERIFIED: "${CODEX_AUTOMATION_VERIFIED:-false}"
       # The image already sets CODEX_BIN=/usr/local/bin/codex; never forward a host path.
-      CODEX_SANDBOX: "${CODEX_SANDBOX:-read-only}"
       CODEX_AUTH_JSON_B64: "${CODEX_AUTH_JSON_B64:-}"
       USER_ADMIN: "${USER_ADMIN:-}"
       PASS_ADMIN: "${PASS_ADMIN:-}"
@@ -75,7 +76,7 @@ services:
       STRIPE_ORDER_TEST_ENABLED: "${STRIPE_ORDER_TEST_ENABLED:-false}"
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
-      DATABASE_URL: postgres://commerce:local-dev-only@db:5432/commerce
+      DATABASE_URL: postgres://commerce_app:local-app-only@db:5432/commerce
       MOCK_CHECKOUT_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
       LINE_CHANNEL_SECRET: "${LINE_CHANNEL_SECRET:-}"
       LINE_CHANNEL_ACCESS_TOKEN: "${LINE_CHANNEL_ACCESS_TOKEN:-}"

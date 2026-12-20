@@ -208,12 +208,9 @@ async fn call_codex(provider: &CodexLlm, prompt: &str) -> Result<String, Provide
             command.env(key, value);
         }
     }
-    // Containers that block bubblewrap user namespaces (for example Vercel) can opt
-    // into the container boundary explicitly; local runs keep the read-only sandbox.
-    let sandbox = match std::env::var("CODEX_SANDBOX").as_deref() {
-        Ok("danger-full-access") => "danger-full-access",
-        _ => "read-only",
-    };
+    // Customer text can steer the model, so Codex always runs in the read-only
+    // sandbox: no filesystem writes and no unrestricted network access.
+    let sandbox = "read-only";
     command
         .arg("exec")
         .arg("-c")

@@ -672,9 +672,33 @@ async fn publishes_versioned_rules_and_preserves_reserved_inventory(pool: PgPool
 async fn admin_can_sign_in_with_password_after_replacing_generated_credential(pool: PgPool) {
     let app = app(pool.clone(), ApiConfig::mock_default());
     let generated = provision(&pool, "password-owner", "OWNER").await.unwrap();
+    let initial = request(
+        &app,
+        Method::POST,
+        "/api/v1/admin/login",
+        "",
+        "",
+        json!({ "handle": "password-owner", "credential": generated }),
+    )
+    .await;
+    assert_eq!(initial.status, StatusCode::OK, "{}", initial.body);
+    let initial_session = initial
+        .cookie
+        .expect("provisioned password logs in before replacement");
     set_admin_password(&pool, "password-owner", "fresh-passphrase-42")
         .await
         .unwrap();
+
+    let revoked = request(
+        &app,
+        Method::GET,
+        "/api/v1/admin/session",
+        &initial_session,
+        "",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::UNAUTHORIZED);
 
     for credential in [generated.as_str(), "wrong-passphrase-42"] {
         let rejected = request(
@@ -712,7 +736,7 @@ async fn admin_can_sign_in_with_password_after_replacing_generated_credential(po
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert!(stored.starts_with("pbkdf2_sha256$"));
+    assert!(stored.starts_with("pbkdf2_sha256$600000$"));
     assert!(!stored.contains("fresh-passphrase-42"));
 
     assert!(
