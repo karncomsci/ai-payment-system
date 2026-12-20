@@ -8,8 +8,9 @@ import { PaymentCard } from "./PaymentCard";
 import { QuoteReview } from "./QuoteReview";
 import { ReceiptPrompt } from "./ReceiptPrompt";
 import {
-  ApiFailure, baht, del, post, read, type Action, type Cart, type Change, type ChatMessage,
-  type Language, type Method, type Order, type Payment, type Product, type Quote,
+  ApiFailure, baht, del, formatPhone, phoneDigits, post, read, validPhone, type Action,
+  type Cart, type Change, type ChatMessage, type Language, type Method, type Order,
+  type Payment, type Product, type Quote,
 } from "../lib/checkout";
 import { connectStorefrontEvents, type StorefrontEvent } from "../lib/events";
 
@@ -21,6 +22,8 @@ const labels = {
     add: "เพิ่มลงตะกร้า", stock: "พร้อมขาย", empty: "ยังไม่มีสินค้าในตะกร้า",
     address: "ที่อยู่จัดส่ง", recipient: "ชื่อผู้รับ", phone: "เบอร์โทร", street: "ที่อยู่",
     postal: "รหัสไปรษณีย์", coupon: "โค้ดส่วนลด (ไม่บังคับ)", couponHint: "ลองใช้: SAVE50, WELCOME10, VIP20",
+    phoneInvalid: "กรุณากรอกเบอร์มือถือ 10 หลัก ขึ้นต้นด้วย 06, 08 หรือ 09",
+    piece: "ชิ้น", viewCart: "ดูตะกร้า",
     invalidCoupon: "โค้ดส่วนลดไม่ถูกต้องหรือไม่ตรงเงื่อนไข (เช่น VIP20 ต้องซื้ออย่างน้อย 2 ชิ้น)",
     quote: "ดูสรุปยอด", chat: "ผู้ช่วยเลือกเสื้อผ้า",
     chatHint: "ถามเรื่องสินค้า สี หรือไซซ์", send: "ส่ง", retry: "ลองใหม่", loading: "กำลังโหลดร้านค้า",
@@ -35,6 +38,8 @@ const labels = {
     add: "Add to cart", stock: "in stock", empty: "Your cart is empty",
     address: "Delivery address", recipient: "Recipient", phone: "Phone", street: "Street address",
     postal: "Postal code", coupon: "Discount code (optional)", couponHint: "Try: SAVE50, WELCOME10, VIP20",
+    phoneInvalid: "Enter a 10-digit Thai mobile number starting with 06, 08 or 09",
+    piece: "item", viewCart: "View cart",
     invalidCoupon: "Invalid or ineligible coupon code (e.g. VIP20 requires at least 2 items)",
     quote: "Review total", chat: "Shopping assistant",
     chatHint: "Ask about a product, color or size", send: "Send", retry: "Try again", loading: "Loading the shop",
@@ -70,6 +75,10 @@ export function Storefront() {
   const [chatDraft, setChatDraft] = useState("");
   const [chatOpen, setChatOpen] = useState(true);
   const [couponCode, setCouponCode] = useState("");
+  const [phone, setPhone] = useState("");
+  const [phoneFocused, setPhoneFocused] = useState(false);
+  const [basketInView, setBasketInView] = useState(false);
+  const basketRef = useRef<HTMLElement | null>(null);
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -173,6 +182,19 @@ export function Storefront() {
   }, [ready]);
 
   useEffect(() => {
+    const node = basketRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => setBasketInView(entries.some((entry) => entry.isIntersecting)),
+      // A basket merely peeking in at the bottom edge still needs the jump bar;
+      // treat it as in view once it reaches the upper 60% of the viewport.
+      { rootMargin: "0px 0px -40% 0px", threshold: 0.08 },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (!orderId || !ready) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -252,6 +274,7 @@ export function Storefront() {
   });
   const pieces = cart?.items.reduce((count, item) => count + item.quantity, 0) ?? 0;
   const total = cart?.items.reduce((sum, item) => sum + item.quantity * item.unit_price_minor, 0) ?? 0;
+  const showMobileCart = ready && pieces > 0 && !basketInView;
 
   function showError(failure: unknown) {
     const code = failure instanceof ApiFailure ? failure.code : undefined;
@@ -289,10 +312,14 @@ export function Storefront() {
   function requestQuote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!cart || !pieces) return;
+    if (!validPhone(phone)) {
+      setError("phoneInvalid");
+      return;
+    }
     const fields = new FormData(event.currentTarget);
     void mutate(async () => {
       const { address_ref } = await post<{ address_ref: string }>("/addresses", {
-        cart_id: cart.cart_id, recipient: fields.get("recipient"), phone: fields.get("phone"),
+        cart_id: cart.cart_id, recipient: fields.get("recipient"), phone,
         address: fields.get("address"), postal_code: fields.get("postal_code"),
       }, csrf.current);
       const rawCoupon = String(fields.get("coupon") ?? "").trim();
@@ -423,8 +450,16 @@ export function Storefront() {
     } catch (failure) { showError(failure); }
   }
 
+  function scrollToBasket() {
+    const basket = basketRef.current;
+    if (!basket) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    basket.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    basket.focus({ preventScroll: true });
+  }
+
   return (
-    <div lang={language}>
+    <div lang={language} className={showMobileCart ? "has-mobile-cart" : undefined}>
       <header className="shop-header">
         <div className="shop-shell shop-nav">
           <Link className="wordmark" href="/">Saidee Store</Link>
@@ -483,7 +518,7 @@ export function Storefront() {
             )}
           </section>
           <aside className="purchase-column">
-            <section id="basket" className="panel" aria-labelledby="basket-heading">
+            <section id="basket" ref={basketRef} tabIndex={-1} className="panel" aria-labelledby="basket-heading">
               <div className="panel-heading"><h2 id="basket-heading">{L.cart}</h2><span className="nav-count">{pieces}</span></div>
               {!pieces ? <p className="muted-text">{L.empty}</p> : <>
                 <ul className="basket-items">{cart?.items.map((item) => {
@@ -508,7 +543,12 @@ export function Storefront() {
                 <form className="address-form" onSubmit={requestQuote} aria-label={L.address}>
                   <h3>{L.address}</h3>
                   <label>{L.recipient}<input name="recipient" autoComplete="name" required maxLength={100} data-testid="address-recipient" /></label>
-                  <label>{L.phone}<input name="phone" type="tel" autoComplete="tel" required maxLength={24} data-testid="address-phone" /></label>
+                  <label>{L.phone}<input name="phone" type="tel" inputMode="numeric" autoComplete="tel-national"
+                    required maxLength={32} pattern="0[689][0-9]{1}-?[0-9]{3}-?[0-9]{4}"
+                    title={L.phoneInvalid} placeholder="081-234-5678"
+                    value={phoneFocused ? phone : formatPhone(phone)}
+                    onFocus={() => setPhoneFocused(true)} onBlur={() => setPhoneFocused(false)}
+                    onChange={(event) => setPhone(phoneDigits(event.target.value))} data-testid="address-phone" /></label>
                   <label>{L.street}<textarea name="address" autoComplete="street-address" required maxLength={300} data-testid="address-line" /></label>
                   <label>{L.postal}<input name="postal_code" autoComplete="postal-code" inputMode="numeric" pattern="[0-9]{5}" required data-testid="address-postal-code" /></label>
                   <label>{L.coupon}<input name="coupon" maxLength={32} placeholder={L.couponHint} value={couponCode} onChange={(event) => setCouponCode(event.target.value)} data-testid="coupon-input" /></label>
@@ -523,6 +563,12 @@ export function Storefront() {
           </aside>
         </div>
       </main>
+      {showMobileCart && (
+        <button type="button" className="mobile-cart-bar" data-testid="mobile-cart-bar" onClick={scrollToBasket}>
+          <span>{L.cart} · {pieces} {L.piece}{language === "en" && pieces !== 1 ? "s" : ""}</span>
+          <span className="mobile-cart-total">{baht(total, language)} · {L.viewCart}</span>
+        </button>
+      )}
       <AssistantWidget
         language={language}
         ready={ready}

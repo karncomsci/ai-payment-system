@@ -179,35 +179,42 @@ pub async fn sse_events(
                 .any(|kind| kind.trim() == "text/event-stream")
         });
     let body = if live {
+        let permit = state.try_acquire_sse(session.session_id)?;
         let initial = stream::once(async move { Ok::<_, Infallible>(Bytes::from(body)) });
-        let next = stream::unfold((state.pool, cursor), move |(pool, mut cursor)| async move {
-            let heartbeat = Instant::now();
-            while SystemTime::now() < session.expires_at {
-                tokio::time::sleep(Duration::from_millis(350)).await;
-                let rows: Vec<SessionEventRow> = sqlx::query_as(
-                    "SELECT sequence, kind, payload FROM session_events
-                     WHERE session_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3",
-                )
-                .bind(session.session_id)
-                .bind(cursor)
-                .bind(MAX_REPLAY_EVENTS)
-                .fetch_all(&pool)
-                .await
-                .ok()?;
-                if !rows.is_empty() {
-                    let mut chunk = String::new();
-                    for row in rows {
-                        cursor = row.sequence;
-                        write_event(&mut chunk, row);
+        let next = stream::unfold(
+            (state.pool, cursor, permit),
+            move |(pool, mut cursor, permit)| async move {
+                let heartbeat = Instant::now();
+                while SystemTime::now() < session.expires_at {
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                    let rows: Vec<SessionEventRow> = sqlx::query_as(
+                        "SELECT sequence, kind, payload FROM session_events
+                         WHERE session_id = $1 AND sequence > $2 ORDER BY sequence LIMIT $3",
+                    )
+                    .bind(session.session_id)
+                    .bind(cursor)
+                    .bind(MAX_REPLAY_EVENTS)
+                    .fetch_all(&pool)
+                    .await
+                    .ok()?;
+                    if !rows.is_empty() {
+                        let mut chunk = String::new();
+                        for row in rows {
+                            cursor = row.sequence;
+                            write_event(&mut chunk, row);
+                        }
+                        return Some((Ok(Bytes::from(chunk)), (pool, cursor, permit)));
                     }
-                    return Some((Ok(Bytes::from(chunk)), (pool, cursor)));
+                    if heartbeat.elapsed() >= Duration::from_secs(15) {
+                        return Some((
+                            Ok(Bytes::from_static(b": keepalive\n\n")),
+                            (pool, cursor, permit),
+                        ));
+                    }
                 }
-                if heartbeat.elapsed() >= Duration::from_secs(15) {
-                    return Some((Ok(Bytes::from_static(b": keepalive\n\n")), (pool, cursor)));
-                }
-            }
-            None
-        });
+                None
+            },
+        );
         Body::from_stream(initial.chain(next))
     } else {
         Body::from(body)

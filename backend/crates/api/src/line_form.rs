@@ -20,14 +20,16 @@ use uuid::Uuid;
 use crate::{
     LineConfig,
     session::{
-        ApiError, AppState, constant_time_eq, extract_session_cookie, format_session_cookie,
-        json_response, sha256_bytes, verify_origin,
+        ApiError, AppState, client_rate_key, constant_time_eq, extract_session_cookie,
+        format_session_cookie, json_response, sha256_bytes, verify_origin,
     },
 };
 
 type HmacSha256 = Hmac<Sha256>;
 
 const FORM_COOKIE_PREFIX: &str = "lf1.";
+const FORM_SESSION_CLIENT_LIMIT: usize = 30;
+const FORM_SESSION_GLOBAL_LIMIT: usize = 600;
 
 pub fn routes(state: AppState) -> Router {
     Router::new()
@@ -224,14 +226,26 @@ pub struct LineFormSession {
     pub exp: i64,
 }
 
+/// Derive a dedicated signing key for form-session cookies from the LINE channel secret.
+/// The channel secret itself stays reserved for webhook signature verification.
+fn form_cookie_key(state: &AppState) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(state.config.line.channel_secret.as_bytes())
+        .expect("HMAC accepts any key size");
+    mac.update(b"loom-line-form-cookie-key-v1");
+    mac.finalize().into_bytes().into()
+}
+
+fn form_cookie_mac(key: &[u8; 32], payload_b64: &str) -> [u8; 32] {
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key size");
+    mac.update(b"loom-line-form-v1:");
+    mac.update(payload_b64.as_bytes());
+    mac.finalize().into_bytes().into()
+}
+
 fn sign_form_cookie_value(state: &AppState, claims: &LineFormSession) -> String {
     let payload_b64 =
         URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).expect("form session json"));
-    let mut mac = HmacSha256::new_from_slice(state.config.line.channel_secret.as_bytes())
-        .expect("HMAC accepts any key size");
-    mac.update(b"loom-line-form-v1:");
-    mac.update(payload_b64.as_bytes());
-    let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    let sig_b64 = URL_SAFE_NO_PAD.encode(form_cookie_mac(&form_cookie_key(state), &payload_b64));
     format!("{FORM_COOKIE_PREFIX}{payload_b64}.{sig_b64}")
 }
 
@@ -252,11 +266,7 @@ pub fn authenticate_line_form_session(
     let provided_sig = URL_SAFE_NO_PAD
         .decode(sig_b64.as_bytes())
         .map_err(|_| ApiError::unauthorized("Invalid LINE form session signature"))?;
-    let mut mac = HmacSha256::new_from_slice(state.config.line.channel_secret.as_bytes())
-        .expect("HMAC accepts any key size");
-    mac.update(b"loom-line-form-v1:");
-    mac.update(payload_b64.as_bytes());
-    let expected_sig = mac.finalize().into_bytes();
+    let expected_sig = form_cookie_mac(&form_cookie_key(state), payload_b64);
     if !constant_time_eq(&provided_sig, expected_sig.as_slice()) {
         return Err(ApiError::unauthorized(
             "Invalid LINE form session signature",
@@ -303,6 +313,12 @@ async fn exchange_form_session(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     verify_origin(&headers, &state.config.allowed_origin)?;
+    let client = client_rate_key(&headers);
+    state.check_rate_limit_with(
+        &format!("line-form-session:client:{client}"),
+        FORM_SESSION_CLIENT_LIMIT,
+    )?;
+    state.check_rate_limit_with("line-form-session:global", FORM_SESSION_GLOBAL_LIMIT)?;
     let req: FormSessionRequest = serde_json::from_slice(&body)
         .map_err(|_| ApiError::bad_request("Invalid form session request"))?;
     let grant = req.grant.trim();

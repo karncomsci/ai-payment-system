@@ -1,0 +1,15 @@
+# Cargo.lock includes SQLx's optional database drivers and RMCP's optional HTTP
+# transports even though this workspace enables only PostgreSQL and stdio/child
+# process transports. Keep these ignores narrow and remove one as soon as the
+# corresponding optional feature is enabled or the upstream versions are upgraded.
+[advisories]
+ignore = [
+    # sqlx-sqlite optional driver only; no workspace crate enables SQLite.
+    "RUSTSEC-2026-0459",
+    # sqlx-mysql optional driver only; no workspace crate enables MySQL.
+    "RUSTSEC-2023-0071",
+    # RMCP Streamable HTTP server transport is not enabled or used.
+    "RUSTSEC-2026-0189",
+    # RMCP Streamable HTTP client transport is not enabled or used.
+    "RUSTSEC-2026-0462",
+]

@@ -2,6 +2,8 @@
 // instead of a Next.js rewrite because rewrites buffer streaming responses,
 // which breaks the SSE event stream (T029/T030).
 
+import { securityHeaders } from "../../../lib/security-headers";
+
 const apiOrigin = process.env.API_ORIGIN ?? "http://api:8080";
 
 type Context = { params: Promise<{ path: string[] }> };
@@ -31,6 +33,9 @@ async function proxy(request: Request, context: Context) {
   const responseHeaders = new Headers(upstream.headers);
   responseHeaders.delete("content-encoding");
   responseHeaders.delete("content-length");
+  for (const [key, value] of Object.entries(securityHeaders())) {
+    responseHeaders.set(key, value);
+  }
   return new Response(upstream.body, {
     status: upstream.status,
     headers: responseHeaders,

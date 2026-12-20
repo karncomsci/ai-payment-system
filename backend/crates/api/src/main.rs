@@ -7,6 +7,7 @@ use tokio::net::TcpListener;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
+    harden_process_dumpable();
     let guard = Config::from_env()?;
     let mut args = env::args().skip(1);
     let command = args.next();
@@ -17,13 +18,36 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Migrations use PostgreSQL session locks, so prefer the direct connection
     // when the hosting integration also provides a transaction-pooled URL.
     let router = if let Ok(database_url) =
-        env::var("DATABASE_URL_UNPOOLED").or_else(|_| env::var("DATABASE_URL"))
+        env::var("DATABASE_URL").or_else(|_| env::var("DATABASE_URL_UNPOOLED"))
     {
-        let pool = PgPoolOptions::new()
-            .max_connections(16)
-            .connect(&database_url)
+        let migration_url = env::var("MIGRATION_DATABASE_URL")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                env::var("DATABASE_URL_UNPOOLED")
+                    .ok()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty())
+            })
+            .unwrap_or_else(|| database_url.clone());
+        let same_connection = migration_url == database_url;
+        let migration_pool = PgPoolOptions::new()
+            .max_connections(if same_connection { 16 } else { 1 })
+            .connect(&migration_url)
             .await?;
-        sqlx::migrate!("../../migrations").run(&pool).await?;
+        sqlx::migrate!("../../migrations")
+            .run(&migration_pool)
+            .await?;
+        let pool = if same_connection {
+            migration_pool
+        } else {
+            migration_pool.close().await;
+            PgPoolOptions::new()
+                .max_connections(16)
+                .connect(&database_url)
+                .await?
+        };
         if command.as_deref() == Some("--provision-admin") {
             let handle = args.next().ok_or("An admin handle is required")?;
             let role = args.next().ok_or("An admin role is required")?;
@@ -58,8 +82,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
         if let Ok(origin) = env::var("MOCK_CHECKOUT_ORIGIN") {
             config.checkout_origin = origin;
         }
+        let https_origin = config.allowed_origin.starts_with("https://");
+        config.secure_cookies = https_origin;
         if let Ok(secure) = env::var("SESSION_COOKIE_SECURE") {
-            config.secure_cookies = secure.eq_ignore_ascii_case("true");
+            let secure = secure.eq_ignore_ascii_case("true");
+            if https_origin && !secure {
+                return Err(
+                    "SESSION_COOKIE_SECURE=false is not allowed with an HTTPS origin".into(),
+                );
+            }
+            config.secure_cookies = secure;
         }
         if let Some(secret) = env::var("APP_CSRF_SECRET")
             .ok()
@@ -118,3 +150,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     axum::serve(listener, router).await?;
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+fn harden_process_dumpable() {
+    unsafe extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+    }
+    const PR_SET_DUMPABLE: i32 = 4;
+    // SAFETY: prctl with PR_SET_DUMPABLE and zero only marks this process
+    // non-dumpable, preventing co-located child processes from reading the
+    // API's /proc/<pid>/environ (which holds service credentials).
+    unsafe {
+        let _ = prctl(PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn harden_process_dumpable() {}

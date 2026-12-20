@@ -70,6 +70,25 @@ export function baht(amount: number, language: Language) {
   }).format(amount / 100);
 }
 
+export const PHONE_DIGITS = 10;
+
+export function phoneDigits(raw: string): string {
+  let digits = raw.replace(/\D/g, "");
+  if (digits.length >= 11 && digits.startsWith("66")) digits = `0${digits.slice(2)}`;
+  return digits.slice(0, PHONE_DIGITS);
+}
+
+export function formatPhone(digits: string): string {
+  const value = digits.slice(0, PHONE_DIGITS);
+  if (value.length <= 3) return value;
+  if (value.length <= 6) return `${value.slice(0, 3)}-${value.slice(3)}`;
+  return `${value.slice(0, 3)}-${value.slice(3, 6)}-${value.slice(6)}`;
+}
+
+export function validPhone(digits: string): boolean {
+  return /^0[689][0-9]{8}$/.test(digits);
+}
+
 export function validCheckoutUrl(payment: Payment | null, order: Order | null, origin: string, now = Date.now()) {
   if (!payment || !order || payment.mode !== "mock" || payment.method !== "LINK"
       || order.status !== "PENDING_PAYMENT" || payment.status !== "PENDING"

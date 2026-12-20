@@ -256,7 +256,7 @@ export function AssistantWidget({
         style={{
           position: "fixed",
           right: "1rem",
-          bottom: "1rem",
+          bottom: "var(--assistant-bottom, 1rem)",
           zIndex: 40,
         }}
       >
@@ -297,7 +297,7 @@ export function AssistantWidget({
       style={{
         position: "fixed",
         right: "0.75rem",
-        bottom: "0.75rem",
+        bottom: "var(--assistant-bottom, 0.75rem)",
         zIndex: 40,
         width: "min(370px, calc(100vw - 1.5rem))",
         maxHeight: "min(72vh, 560px)",

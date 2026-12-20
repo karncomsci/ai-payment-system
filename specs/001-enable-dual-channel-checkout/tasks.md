@@ -171,3 +171,11 @@ Admin เชื่อมบัญชี Subscription แยกตามผู้
 ## ลำดับตรวจรับ
 
 T025 → US1 T026–032 → US2 T033–037, US3 T060–063, US5 T068–071, US6 T055–059 และ US7 T072–073 ส่วน US4 T064–067 ใช้ผล US3 ร่วมกับการตรวจธุรกรรม T050–053 ก่อน T054 ดูข้อกำหนด P4-05 ถึง P4-07 และ P5-04 แยกใน [Phase 4–5](../phase-4-5.md)
+
+## US8 · ตะกร้ามือถือและเบอร์โทรจัดส่ง
+
+- [X] T074 [P] [US8] เขียน unit และ contract tests สำหรับ normalize/ตรวจเบอร์มือถือไทย 10 หลัก (`06`/`08`/`09`) รับช่องว่าง/ขีด ปฏิเสธตัวอักษร จำนวนหลักผิด และเบอร์บ้าน/ขึ้นต้นอื่น ใน `backend/crates/api/src/web.rs`, `backend/crates/api/tests/web_contract.rs` · **ก่อน** T075 · **รองรับ** FR-015 · **ตรวจ** `cargo test -p api --lib` ผ่าน 9/9 และ `web_contract` ผ่าน 5/5 รวมตรวจค่า `phone` ที่เก็บใน DB เป็น `0812345678`
+- [X] T075 [US8] ทำ `validate_address_fields` normalize เบอร์เป็นตัวเลข 10 หลัก เก็บ canonical digits และเพิ่ม migration `0017_phone_format.sql` พร้อมอัปเดต `contracts/openapi.yaml` · **ก่อน** T076 · **รองรับ** FR-015 · **ตรวจ** T074 ผ่าน, migration รันบนฐานทดสอบแยกผ่าน, `clippy -D warnings` และ `fmt --check` ผ่าน
+- [X] T076 [US8] ทำช่องเบอร์โทรใน `Storefront.tsx` กรองตัวเลข normalize `+66` แสดง `0XX-XXX-XXXX` เมื่อออกจากช่อง ตรวจ pattern 10 หลัก พร้อมข้อความ error ไทย/อังกฤษ และ helper ใน `apps/web/src/lib/checkout.ts` · **ก่อน** T078 · **รองรับ** FR-015 · **ตรวจ** `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build` ผ่าน
+- [X] T077 [US8] ทำแถบตะกร้า fixed ด้านล่างเฉพาะ ≤740px ใน `Storefront.tsx`/`globals.css` แสดงจำนวนและยอดรวม ซ่อนเมื่อเห็น `#basket` หรือตะกร้าว่าง เลื่อน/โฟกัสตะกร้า รองรับ `safe-area-inset-bottom`, `prefers-reduced-motion`, เว้น padding เนื้อหา และขยับ AssistantWidget ผ่าน `--assistant-bottom` · **ก่อน** T078 · **รองรับ** FR-016 · **ตรวจ** T076 ผ่านและ build ผ่าน; Playwright รันจริงใน T078
+- [X] T078 [US8] รัน Playwright `tests/e2e/mobile-cart-phone.spec.ts` บน HTTPS mock stack ตรวจแถบตะกร้า mobile scroll/hide, desktop ไม่แสดง, การกรอง/formatted เบอร์ และ request `POST /addresses` ส่ง `0812345678` · **ก่อน** T076, T077 · **รองรับ** FR-015 FR-016 · **ตรวจ** รันผ่านทั้ง project desktop และ mobile (ผลรัน 20 ธ.ค. 2026 ใน `docs/PROGRESS.md`)

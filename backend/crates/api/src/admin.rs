@@ -21,16 +21,19 @@ use sqlx::{FromRow, PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::session::{
-    ApiError, AppState, constant_time_eq, extract_cookie, generate_cookie_token, json_response,
-    require_csrf_header, sha256_bytes, verify_origin,
+    ApiError, AppState, client_rate_key, constant_time_eq, extract_cookie, generate_cookie_token,
+    json_response, require_csrf_header, sha256_bytes, verify_origin,
 };
 use crate::web::parse_json;
 
 const ADMIN_COOKIE: &str = "admin_session";
 const SESSION_SECONDS: i32 = 8 * 60 * 60;
-const PASSWORD_ITERATIONS: u32 = 210_000;
+const PASSWORD_ITERATIONS: u32 = 600_000;
 const PASSWORD_MIN_LEN: usize = 8;
 const PASSWORD_MAX_LEN: usize = 128;
+const ADMIN_LOGIN_CLIENT_LIMIT: usize = 60;
+const ADMIN_LOGIN_HANDLE_LIMIT: usize = 20;
+const ADMIN_LOGIN_GLOBAL_LIMIT: usize = 300;
 const DUMMY_PASSWORD_SALT: &[u8] = b"loom-admin-login-dummy-salt";
 type HmacSha256 = Hmac<Sha256>;
 
@@ -92,8 +95,11 @@ pub fn hash_password(password: &str) -> Result<String, &'static str> {
 }
 
 pub fn verify_password(password: &str, stored: &str) -> bool {
+    let Some(iterations) = pbkdf2_iterations(stored) else {
+        return false;
+    };
     let mut parts = stored.split('$');
-    let (Some("pbkdf2_sha256"), Some(iterations), Some(salt), Some(expected), None) = (
+    let (Some("pbkdf2_sha256"), Some(_), Some(salt), Some(expected), None) = (
         parts.next(),
         parts.next(),
         parts.next(),
@@ -102,12 +108,6 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     ) else {
         return false;
     };
-    let Ok(iterations) = iterations.parse::<u32>() else {
-        return false;
-    };
-    if !(1..=2_000_000).contains(&iterations) {
-        return false;
-    }
     let (Ok(salt), Ok(expected)) = (
         URL_SAFE_NO_PAD.decode(salt),
         URL_SAFE_NO_PAD.decode(expected),
@@ -121,7 +121,17 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
     constant_time_eq(&actual, &expected)
 }
 
-/// Set a normal password for an existing Admin account and retire any old generated credential.
+fn pbkdf2_iterations(stored: &str) -> Option<u32> {
+    let mut parts = stored.split('$');
+    if parts.next() != Some("pbkdf2_sha256") {
+        return None;
+    }
+    let iterations = parts.next()?.parse::<u32>().ok()?;
+    (1..=2_000_000).contains(&iterations).then_some(iterations)
+}
+
+/// Set a normal password for an existing Admin account, retire any old generated
+/// credential, and revoke all of that account's existing admin sessions.
 pub async fn set_admin_password(
     pool: &PgPool,
     handle: &str,
@@ -132,18 +142,27 @@ pub async fn set_admin_password(
     }
     let password_hash = hash_password(password)?;
     let (_, retired_hash) = generate_cookie_token();
+    let mut tx = pool.begin().await?;
     let updated = sqlx::query(
         "UPDATE admin_users SET password_hash = $1, credential_hash = $2 WHERE handle = $3",
     )
     .bind(password_hash)
     .bind(retired_hash.as_slice())
     .bind(handle)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?
     .rows_affected();
     if updated != 1 {
         return Err("Admin does not exist".into());
     }
+    sqlx::query(
+        "DELETE FROM admin_sessions
+         WHERE admin_id = (SELECT id FROM admin_users WHERE handle = $1)",
+    )
+    .bind(handle)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -177,18 +196,26 @@ pub async fn provision(
     if !matches!(role, "OWNER" | "CATALOG" | "OPERATIONS" | "SUPPORT") {
         return Err("Expected OWNER, CATALOG, OPERATIONS or SUPPORT".into());
     }
-    let (credential, hash) = generate_cookie_token();
-    sqlx::query("INSERT INTO admin_users (handle, role, credential_hash) VALUES ($1, $2, $3)")
-        .bind(handle)
-        .bind(role)
-        .bind(hash.as_slice())
-        .execute(pool)
-        .await
-        .map_err(|error| match error.as_database_error() {
-            Some(database) if database.is_unique_violation() => "Admin already exists",
-            _ => "Could not provision admin",
-        })?;
-    Ok(credential)
+    let (password, _) = generate_cookie_token();
+    let password_hash = hash_password(&password)?;
+    // The legacy bearer-credential hash stays random and unusable so the column
+    // remains non-null and login accepts passwords only.
+    let (_, retired_hash) = generate_cookie_token();
+    sqlx::query(
+        "INSERT INTO admin_users (handle, role, credential_hash, password_hash)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(handle)
+    .bind(role)
+    .bind(retired_hash.as_slice())
+    .bind(password_hash)
+    .execute(pool)
+    .await
+    .map_err(|error| match error.as_database_error() {
+        Some(database) if database.is_unique_violation() => "Admin already exists",
+        _ => "Could not provision admin",
+    })?;
+    Ok(password)
 }
 
 #[derive(Deserialize)]
@@ -212,7 +239,6 @@ struct LoginAccount {
     id: Uuid,
     handle: String,
     role: String,
-    credential_hash: Vec<u8>,
     password_hash: Option<String>,
 }
 
@@ -240,17 +266,26 @@ async fn login(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     verify_origin(&headers, &state.config.allowed_origin)?;
-    state.check_rate_limit("admin-login")?;
+    let client = client_rate_key(&headers);
+    state.check_rate_limit_with(
+        &format!("admin-login:client:{client}"),
+        ADMIN_LOGIN_CLIENT_LIMIT,
+    )?;
+    state.check_rate_limit_with("admin-login:global", ADMIN_LOGIN_GLOBAL_LIMIT)?;
     let body: LoginBody = parse_json(&body)?;
     let invalid = || ApiError::unauthorized("Invalid admin credentials");
     if !valid_handle(&body.handle) || body.credential.is_empty() || body.credential.len() > 128 {
         return Err(invalid());
     }
+    state.check_rate_limit_with(
+        &format!("admin-login:handle:{}", body.handle),
+        ADMIN_LOGIN_HANDLE_LIMIT,
+    )?;
 
     let (token, token_hash) = generate_cookie_token();
     let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let account: Option<LoginAccount> = sqlx::query_as(
-        "SELECT id, handle, role, credential_hash, password_hash
+        "SELECT id, handle, role, password_hash
          FROM admin_users WHERE handle = $1 AND enabled FOR SHARE",
     )
     .bind(&body.handle)
@@ -278,12 +313,19 @@ async fn login(
             false
         }
     };
-    let legacy_ok = body.credential.len() == 43 && {
-        let hash = sha256_bytes(body.credential.as_bytes());
-        constant_time_eq(&hash, &account.credential_hash)
-    };
-    if !password_ok && !legacy_ok {
+    if !password_ok {
         return Err(invalid());
+    }
+    if let Some(stored) = account.password_hash.as_deref()
+        && pbkdf2_iterations(stored).is_some_and(|iterations| iterations < PASSWORD_ITERATIONS)
+        && let Ok(rehashed) = hash_password(&body.credential)
+    {
+        sqlx::query("UPDATE admin_users SET password_hash = $1 WHERE id = $2")
+            .bind(rehashed)
+            .bind(account.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| ApiError::internal())?;
     }
     let session_id: Uuid = sqlx::query_scalar(
         "INSERT INTO admin_sessions (admin_id, token_hash, expires_at)
