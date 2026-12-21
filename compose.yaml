@@ -2,7 +2,6 @@ x-mock-environment: &mock-environment
   PAYMENT_MODE: ${PAYMENT_MODE:-mock}
   PAYMENT_LIVE_ENABLED: "${PAYMENT_LIVE_ENABLED:-false}"
   LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-  LINE_MODE: ${LINE_MODE:-fixtures}
 
 x-postgres-health: &postgres-health
   test: ["CMD-SHELL", "psql -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB -tAc 'SELECT 1' | grep -qx 1"]
@@ -51,11 +50,6 @@ services:
       CODEX_AUTH_JSON_B64: "${CODEX_AUTH_JSON_B64:-}"
       USER_ADMIN: "${USER_ADMIN:-}"
       PASS_ADMIN: "${PASS_ADMIN:-}"
-      LINE_CHANNEL_SECRET: "${LINE_CHANNEL_SECRET:-}"
-      LINE_CHANNEL_ACCESS_TOKEN: "${LINE_CHANNEL_ACCESS_TOKEN:-}"
-      LINE_DESTINATION: "${LINE_DESTINATION:-}"
-      LINE_LOGIN_CHANNEL_ID: "${LINE_LOGIN_CHANNEL_ID:-}"
-      LINE_LIFF_ID: "${LINE_LIFF_ID:-}"
     depends_on:
       db:
         condition: service_healthy
@@ -78,11 +72,6 @@ services:
       STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
       DATABASE_URL: postgres://commerce_app:local-app-only@db:5432/commerce
       MOCK_CHECKOUT_ORIGIN: ${MOCK_WEB_ORIGIN:-https://localhost:3443}
-      LINE_CHANNEL_SECRET: "${LINE_CHANNEL_SECRET:-}"
-      LINE_CHANNEL_ACCESS_TOKEN: "${LINE_CHANNEL_ACCESS_TOKEN:-}"
-      LINE_DESTINATION: "${LINE_DESTINATION:-}"
-      LINE_LOGIN_CHANNEL_ID: "${LINE_LOGIN_CHANNEL_ID:-}"
-      LINE_LIFF_ID: "${LINE_LIFF_ID:-}"
     tmpfs:
       - /tmp
     depends_on:

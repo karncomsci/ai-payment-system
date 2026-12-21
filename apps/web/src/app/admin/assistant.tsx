@@ -73,7 +73,21 @@ function writeConnecting(ids: Provider[]) {
   }
 }
 
-export function AdminAssistant({ csrf }: { csrf: string }) {
+export function clearAssistantConnectingStorage() {
+  try {
+    window.localStorage.removeItem(connectingStorageKey);
+  } catch {
+    // Ignore when storage is unavailable.
+  }
+}
+
+export function AdminAssistant({
+  csrf,
+  onUnauthorized,
+}: {
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [connecting, setConnecting] = useState<Provider[]>([]);
   const [status, setStatus] = useState("");
@@ -85,6 +99,11 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
     async function load() {
       try {
         const response = await fetch(path, { signal: controller.signal });
+        if (response.status === 401) {
+          setSettings(null);
+          onUnauthorized();
+          return;
+        }
         if (!response.ok) throw new Error();
         const data = await response.json() as Settings;
         setSettings({ ...data, provider_models: { ...defaultModels(), ...data.provider_models } });
@@ -97,7 +116,7 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, []);
+  }, [onUnauthorized]);
 
   function chooseActive(selected: Provider) {
     setSettings((current) => {
@@ -148,6 +167,11 @@ export function AdminAssistant({ csrf }: { csrf: string }) {
           provider_models: settings.provider_models,
         }),
       });
+      if (response.status === 401) {
+        setSettings(null);
+        onUnauthorized();
+        return;
+      }
       if (response.ok) {
         setSettings(await response.json());
         setStatus("บันทึกการตั้งค่าแล้ว");

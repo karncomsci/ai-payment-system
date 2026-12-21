@@ -357,15 +357,18 @@ impl AppState {
     }
 }
 
-/// Coarse client identifier for endpoint rate limits behind the same-origin proxy.
-/// The API is internal; untrusted values are bounded to keep limiter keys small.
+/// Coarse client identifier for endpoint rate limits behind the trusted reverse proxy.
+/// Uses the rightmost non-empty `X-Forwarded-For` entry (appended by the edge proxy) so
+/// client-supplied leftmost values cannot spoof the rate-limit bucket.
 pub fn client_rate_key(headers: &HeaderMap) -> String {
     headers
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|raw| raw.split(',').next())
+        .get_all("x-forwarded-for")
+        .iter()
+        .rev()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|raw| raw.split(',').rev())
         .map(str::trim)
-        .filter(|value| !value.is_empty())
+        .find(|value| !value.is_empty())
         .or_else(|| {
             headers
                 .get("x-real-ip")
@@ -453,6 +456,17 @@ pub fn json_response(status: StatusCode, body: &Value, set_cookie: Option<&str>)
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    response
+        .headers_mut()
+        .insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     if let Some(cookie) = set_cookie
         && let Ok(val) = HeaderValue::from_str(cookie)
     {
@@ -737,5 +751,52 @@ mod tests {
         assert!(!slots.try_acquire(Uuid::new_v4()));
         slots.release(session_a);
         assert!(slots.try_acquire(Uuid::new_v4()));
+    }
+
+    #[test]
+    fn client_rate_key_uses_rightmost_forwarded_ip_and_ignores_spoofed_prefix() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.9, 198.51.100.7"),
+        );
+        assert_eq!(client_rate_key(&headers), "198.51.100.7");
+
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.2.3.4, 198.51.100.8,  "),
+        );
+        assert_eq!(client_rate_key(&headers), "198.51.100.8");
+
+        let mut multi = HeaderMap::new();
+        multi.append("x-forwarded-for", HeaderValue::from_static("203.0.113.1"));
+        multi.append(
+            "x-forwarded-for",
+            HeaderValue::from_static("198.51.100.1, 192.0.2.55"),
+        );
+        assert_eq!(client_rate_key(&multi), "192.0.2.55");
+
+        let mut real_ip = HeaderMap::new();
+        real_ip.insert("x-real-ip", HeaderValue::from_static("192.0.2.10"));
+        assert_eq!(client_rate_key(&real_ip), "192.0.2.10");
+
+        assert_eq!(client_rate_key(&HeaderMap::new()), "unknown");
+    }
+
+    #[test]
+    fn json_response_includes_security_headers() {
+        let resp = json_response(StatusCode::OK, &json!({"ok": true}), None);
+        assert_eq!(
+            resp.headers().get(header::X_CONTENT_TYPE_OPTIONS),
+            Some(&HeaderValue::from_static("nosniff"))
+        );
+        assert_eq!(
+            resp.headers().get(header::REFERRER_POLICY),
+            Some(&HeaderValue::from_static("strict-origin-when-cross-origin"))
+        );
+        assert_eq!(
+            resp.headers().get(header::X_FRAME_OPTIONS),
+            Some(&HeaderValue::from_static("DENY"))
+        );
     }
 }

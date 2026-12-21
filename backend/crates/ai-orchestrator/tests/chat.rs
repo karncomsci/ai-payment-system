@@ -23,7 +23,7 @@ struct Shopper {
     owner_id: String,
     cart_id: Uuid,
     address_id: Uuid,
-    binding: ChannelBinding<'static>,
+    binding: ChannelBinding,
 }
 
 impl Shopper {
@@ -56,25 +56,18 @@ impl Shopper {
     }
 }
 
-async fn shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
+async fn shopper(pool: &PgPool, binding: ChannelBinding) -> Shopper {
     let owner = Uuid::new_v4();
-    let (channel, destination, subject) = match binding {
-        ChannelBinding::Web => ("WEB", None, None),
-        ChannelBinding::Line {
-            destination,
-            user_id,
-        } => ("LINE", Some(destination), Some(user_id)),
+    let channel = match binding {
+        ChannelBinding::Web => "WEB",
     };
     let session: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions (owner_id, channel, cookie_hash, line_destination, line_user_id, expires_at)
-         VALUES ($1, $2, CASE WHEN $2 = 'WEB' THEN sha256(uuid_send($1)) END, $3, $4,
-                 now() + interval '1 hour')
+        "INSERT INTO sessions (owner_id, channel, cookie_hash, expires_at)
+         VALUES ($1, $2, sha256(uuid_send($1)), now() + interval '1 hour')
          RETURNING id",
     )
     .bind(owner)
     .bind(channel)
-    .bind(destination)
-    .bind(subject)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -89,7 +82,7 @@ async fn shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
     .unwrap();
     let address_id = sqlx::query_scalar(
         "INSERT INTO addresses (cart_id, owner_id, recipient, phone, address_line, postal_code, service_area)
-         VALUES ($1, $2, 'Fixture buyer', 'fixture', 'private shipping address', '10110', 'bangkok')
+         VALUES ($1, $2, 'Fixture buyer', '0812345678', 'private shipping address', '10110', 'bangkok')
          RETURNING id",
     )
     .bind(cart_id)
@@ -207,7 +200,7 @@ async fn payment_side_effects(pool: &PgPool) -> (i64, i64, i64, i64) {
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn quota_fallback_on_web_and_line_keeps_context_and_updates_cart_once(pool: PgPool) {
+async fn quota_fallback_keeps_context_and_updates_cart_once(pool: PgPool) {
     let variant_id = seed(&pool).await;
     let chat = Chat::new(pool.clone(), PROMPT, POLICIES, 10).unwrap();
     for (channel, binding, language, message) in [
@@ -217,15 +210,7 @@ async fn quota_fallback_on_web_and_line_keeps_context_and_updates_cart_once(pool
             Language::English,
             "Add two black tees",
         ),
-        (
-            "LINE",
-            ChannelBinding::Line {
-                destination: "oa",
-                user_id: "fixture",
-            },
-            Language::Thai,
-            "เพิ่มเสื้อดำสองตัว",
-        ),
+        ("WEB", ChannelBinding::Web, Language::Thai, "เพิ่มเสื้อดำสองตัว"),
     ] {
         let buyer = shopper(&pool, binding).await;
         let exhausted = Recording::new(Response::Error(ProviderError::QuotaExhausted));

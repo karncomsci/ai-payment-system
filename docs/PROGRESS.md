@@ -1,5 +1,13 @@
 ﻿# สถานะ ณ 16 ธันวาคม 2026 • Axum Website API & SSE (T026/T028/T029) ผ่านครบทั้ง workspace 70/70
 
+## ลบโค้ด ไฟล์ และการตั้งค่า LINE OA และ Payso ที่ไม่ได้ใช้งาน · 20 ธันวาคม 2026
+
+- ลบเอกสารและอาร์ติแฟกต์ Payso ที่ไม่ได้ใช้งาน (`docs/PAYSO_INTEGRATION.md`, `test-results/payso-*` 41 ไฟล์) และอัปเดต `AGENTS.md` ให้ใช้ Stripe Test Mode/Mock เป็นมาตรฐานแทน Payso
+- ลบโค้ดและเทสต์ LINE OA ฝั่ง Backend (`api/src/line_{webhook,form,checkout}.rs`, `api/tests/line_{webhook,form}.rs`, `api/tests/fixtures/line/`, `infrastructure/src/line_client.rs`, `worker/src/line_{inbox,chat,delivery}.rs`, `worker/tests/line_{delivery,redelivery}.rs`) และคง historical SQL migrations `0001..0019` เดิมทั้งหมดเพื่อไม่ให้ `sqlx::migrate!` เสีย
+- ถอด `LineMode`/`LineConfig`/`Channel::Line`/`ChannelBinding::Line`/`JobKind::DeliveryMessage`/`line_inbox` ออกจาก runtime (`infrastructure`, `application`, `api`, `worker`) และปรับเทสต์ `last_item_cross_channel.rs`, `cross_channel_recovery.rs`, `shared_checkout.rs`, `cart_quote.rs`, `checkout.rs`, `chat.rs`, `admin_contract.rs`, `jobs_integration.rs` ให้ครอบคลุม Website `LINK` และ `PROMPTPAY_QR` เต็มชุด
+- ลบ `apps/web/src/app/line/`, `tests/e2e/line-fixtures.spec.ts`, header `x-line-signature` ใน Next.js proxy, assertion `line-oa-panel` ใน `tests/e2e/smoke.spec.ts`, ตัวแปร `LINE_*` ใน `compose.yaml`/`.env.example`/`.github/workflows/ci.yml`/`README.md`, และ LINE endpoints/security schemes ใน `contracts/openapi.yaml` + `specs/001-enable-dual-channel-checkout/contracts/openapi.yaml` (SHA-256 ตรงกัน)
+- ผลตรวจผ่านครบ: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked --offline -- -D warnings`, `cargo test --workspace --locked --offline` บน PostgreSQL 15 ผ่าน **115 passed (112 tests + 3 doc-tests), 0 failed, 1 ignored**, และฝั่งเว็บ `npm run typecheck`, `npm run lint -- --max-warnings=0`, `npm run build` ผ่านทั้งหมด
+
 ## เตรียม Codex ใน local Docker stack · 19 ธันวาคม 2026
 
 - พบสาเหตุที่ local container ใช้ Codex ไม่ได้: compose ส่ง `CODEX_BIN` จาก `.env` ของ host (path Windows `C:/.../codex.exe`) เข้า container ทำให้ API ตรวจ `login status` ไม่ผ่าน และ `/home/app/.codex` ไม่มี `auth.json` (ไม่มี `CODEX_AUTH_JSON_B64`) → `codex_available=false` และผู้ช่วยถอยไปใช้ `MockLlm`
@@ -392,3 +400,33 @@ T013 เพิ่มตาราง line_inbox (destination, webhook_event_id �
 - **ผลตรวจ Playwright**: รัน targeted `stripe-form.spec.ts`, `security-headers.spec.ts`, `mobile-cart-phone.spec.ts` ผ่าน 12 passed/2 skipped; full suite `npm --prefix apps/web run test:e2e` ผ่าน **44 passed, 8 skipped** (3.5m) ทั้ง project desktop/mobile; 8 skipped เป็น Stripe Test Mode/iframe และ Stripe order E2E ที่ต้องเปิด opt-in ด้วย Stripe test credentials เท่านั้น
 - **ผล cargo audit**: ติดตั้ง `cargo-audit 0.23.0` และรัน `cargo audit` หลังเพิ่ม `backend/.cargo/audit.toml` ที่ ignore 4 advisory เฉพาะ optional transport/driver ที่ไม่ได้เปิดใช้ (พิสูจน์ด้วย `cargo tree -e features`: ไม่มี `sqlx-mysql`, `sqlx-sqlite`, `rsa`, `libsqlite3-sys` และ rmcp เปิดเฉพาะ `client`/`server`/`transport-child-process`/`transport-io`/`transport-async-rw` ไม่มี Streamable HTTP) — **ผ่าน 0 vulnerabilities**; ยังมี 2 allowed warnings: `chrono` unmaintained ไม่มีรุ่นแก้ และ `tokio 1.49.0` unsound `AsyncFd` (ไม่มีการเรียก `AsyncFd` โดยตรง; รอตัดสินใจอัปเกรด pinned runtime แยก)
 - **งานนอกขอบเขตที่ยังไม่ทำ**: `P4-06`, `P4-07`, `P5-04` ตามแผน Phase 4–5 เดิม; RLS และ Live payments ไม่ได้เปิด
+
+## แก้ไขผลตรวจความปลอดภัย Backend/Frontend และซิงก์สเปก · 20 ธันวาคม 2026
+
+- **Backend security & hardening**:
+  - เปลี่ยน `api` เป็น `#[tokio::main(flavor = "multi_thread")]` และย้าย PBKDF2 ใน `admin::login` ไป `spawn_blocking` คุมด้วย `PASSWORD_HASH_SEMAPHORE` (4) โดยไม่ถือ DB transaction ค้างระหว่างแฮช
+  - แยกธุรกรรมใน `web::post_chat` ให้ commit สั้นก่อนเรียก `active_cart_id` / `chat.run_turn` เพื่อกัน DB pool self-deadlock
+  - ปรับ `client_rate_key` ใน `session.rs` ให้อ่าน IP ขวาสุดของ `X-Forwarded-For` พร้อม unit test กัน spoofing
+  - ใช้ `env_clear()` + allowlist ขั้นต่ำใน `curl.rs` และ `codex_cli_logged_in()`; เส้นทาง `HttpLineClient::send_https_json` เรียกผ่าน `curl::request_status` (`--disable`, `--proto =https`, `spawn_blocking`, `CurlError::Timeout`)
+  - เพิ่ม rate limit บน `POST /api/v1/line/mock-checkout` (per-client/global) และ `authenticate_line_form_session` (per-`grant_id`)
+  - เพิ่ม migration `backend/migrations/0019_restrict_append_only_grants.sql` เพิกถอน `UPDATE, DELETE` บน `audit_logs`, `payment_events`, `settlements`, `consents` และ `ALL PRIVILEGES` บน `_sqlx_migrations` จาก `commerce_app`
+  - เพิ่ม security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, และ `X-Frame-Options: DENY` สำหรับ JSON) บน API JSON/PDF responses พร้อม unit test
+- **Frontend & edge proxy security**:
+  - `apps/web/src/app/api/[...path]/route.ts`: ตรวจ path traversal (คืน `400 invalid_path`), เปลี่ยน header forwarding เป็น strict allowlist + ตัด hop-by-hop headers, ส่ง `request.signal` (+ `AbortSignal.timeout(30_000)` สำหรับ non-SSE), และอ่าน `process.env.API_ORIGIN` ตอน runtime
+  - `scripts/local-checkout.Caddyfile`: overwrite `X-Forwarded-For` และ `X-Real-IP` เป็น `{remote_host}` ทั้งสอง `reverse_proxy` blocks
+  - `apps/web/.dockerignore`: เพิ่ม `certificates/`, `*.pem`, `*.key`; `apps/web/next.config.ts`: ลบ build-time `env: { API_ORIGIN }`
+  - `apps/web/src/app/admin/{page,catalog,queues,assistant}.tsx`: ล้าง session state และ `saidee:admin-assistant-connecting` ใน `localStorage` เมื่อได้ `401` หรือ logout; `apps/web/src/app/page.tsx`: allowlist เฉพาะ `code`, `state`, `error` สำหรับ OAuth callback
+- **ซิงก์สเปกและเอกสารคอนฟิก**:
+  - ซิงก์ `specs/001-enable-dual-channel-checkout/contracts/openapi.yaml` กับ `contracts/openapi.yaml` (เพิ่ม 3 บรรทัดของ `phone` จาก T075) ยืนยัน SHA-256 ตรงกันทั้งสองไฟล์: `7FA4ED4B20630D5D56FDC750FA8F68A4A273FAC5DBC88E1EFA33485411422A40`
+  - อัปเดต `specs/001-enable-dual-channel-checkout/checklists/requirements.md` เช็กปิด `T054` และขยายขอบเขตเป็น `US1–US8, FR-001–016`
+  - เพิ่มคำอธิบาย `APP_CSRF_SECRET=` ใน `.env.example` (เว้นว่างได้เฉพาะ local mock instance เดียว; ต้องตั้งค่าคงที่สำหรับ multi-replica หรือ session ข้ามการรีสตาร์ต)
+- **เทสต์ที่เพิ่มและซ่อม fixture**:
+  - ขยาย guard ใน `settlement.rs` และเพิ่มเทสต์ `late_success_for_cancelled_attempt_after_method_change_never_double_deducts_or_corrupts_order` (ครอบคลุมทั้งออเดอร์ `PENDING_PAYMENT` และ `PAID` แล้ว)
+  - แก้ test fixtures เดิม 19 กรณีใน 5 ไฟล์ (`ai-orchestrator/tests/chat.rs`, `application/tests/cart_quote.rs`, `application/tests/checkout.rs`, `mcp-server/tests/protocol.rs`, `worker/tests/recovery.rs`) ให้ใช้เบอร์มือถือไทย 10 หลัก (`0812345678`) ตรงตาม constraint `addresses_phone_thai_mobile`
+- **ผลตรวจยืนยัน (20 ธันวาคม 2026)**:
+  - Rust (`backend/`): `cargo fmt --all --check` **PASS**, `cargo clippy --workspace --all-targets --locked --offline -- -D warnings` **PASS**, และชุดทดสอบ PostgreSQL (`cargo test --workspace --locked --offline`) **129 passed, 0 failed, 1 ignored** ครบ 36 test suites (1 ignored คือ opt-in live Stripe test ใน `stripe_checkout_contract.rs`)
+  - Next.js (`apps/web/`): `npm run typecheck` **PASS**, `npm run lint -- --max-warnings=0` **PASS**, `npm run build` **PASS** (7/7 static pages)
+- **รายการที่ยังค้าง (ติดการอนุมัติจากเจ้าของ / ข้อมูลรับรองภายนอก)**:
+  - `P4-07`: หลักฐานการลงชื่อเข้าใช้และสิทธิ์ตอบลูกค้าอัตโนมัติของ Claude Code (`UNVERIFIED`), adapter/โควตา/สิทธิ์ของ Google Antigravity (`UNVERIFIED`), และการทดสอบ `codex exec` จริงหลังโควตา ChatGPT รีเซ็ต (23 ธ.ค. 2026)
+  - `P4-06` (และ `specs/001-enable-dual-channel-checkout/checklists/requirements.md` ข้อสุดท้าย): รอปิด `P4-07`
+  - `P5-04`: เปิดใช้งาน Stripe Live payments และ `STRIPE_WEBHOOK_SECRET` ฝั่ง production (รอการอนุมัติ Live จากเจ้าของโดยตรง)

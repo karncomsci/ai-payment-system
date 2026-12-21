@@ -177,7 +177,6 @@ async fn guest(app: &Router) -> AdminSession {
 async fn admin_session_survives_multiple_api_instances_on_the_hosted_demo(pool: PgPool) {
     let config = ApiConfig {
         csrf_key: Some([42; 32]),
-        line_routes_enabled: false,
         ..ApiConfig::mock_default()
     };
     let first = app(pool.clone(), config.clone());
@@ -193,16 +192,6 @@ async fn admin_session_survives_multiple_api_instances_on_the_hosted_demo(pool: 
     )
     .await;
     assert_eq!(logout.status, StatusCode::OK);
-
-    let line = second
-        .oneshot(
-            Request::post("/api/v1/line/webhook")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(line.status(), StatusCode::NOT_FOUND);
 }
 
 async fn two_shirt_quote(app: &Router, guest: &AdminSession, variant_id: &str) -> Value {

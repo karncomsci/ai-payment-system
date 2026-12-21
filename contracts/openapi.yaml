@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Storefront checkout, Stripe test and LINE fixtures
+  title: Storefront checkout and Stripe test API
   version: 2.1.0
   description: Storefront contract. Error codes include FORBIDDEN, STALE_CART, QUOTE_EXPIRED, OUT_OF_STOCK,
     CONFIRMATION_REQUIRED and PAYMENT_UNKNOWN.
@@ -318,94 +318,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /line/form-session:
-    description: LINE fixture only when enabled.
-    post:
-      operationId: formSession
-      summary: Verify LINE identity and grant, issue restricted form cookie after Origin check
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              properties:
-                grant:
-                  type: string
-                  minLength: 1
-                id_token:
-                  type: string
-                  minLength: 1
-              required:
-              - grant
-              - id_token
-      responses:
-        '201':
-          description: Verify LINE identity and grant, issue restricted form cookie after Origin check
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: false
-                properties:
-                  cart_id:
-                    type: string
-                    minLength: 1
-                    description: Bound to the verified grant and restricted form session.
-                  csrf_token:
-                    type: string
-                    minLength: 1
-                required:
-                - csrf_token
-                - cart_id
-        default:
-          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
-            5xx unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-  /line/mock-checkout:
-    description: LINE fixture only when enabled.
-    post:
-      operationId: resolveLineMockCheckout
-      summary: Verify LINE ID token and ownership before reading a mock link
-      description: Check Origin, signed ID token issuer, audience, expiry and subject against the LINE order owner. Require current unexpired LINK and pending mock attempt. Return no data on failure. Never create or settle a payment.
-      security:
-      - lineIdToken: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [checkout_ref]
-              properties:
-                checkout_ref: {type: string, minLength: 1}
-      responses:
-        '200':
-          description: Authorized read-only mock checkout, Cache-Control no-store
-          content:
-            application/json:
-              schema:
-                allOf:
-                - $ref: '#/components/schemas/Payment'
-                - properties:
-                    status: {const: PENDING}
-                    method: {const: LINK}
-        default:
-          description: Invalid identity, wrong owner or unusable link
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /addresses:
     post:
       operationId: address
-      description: Match cart_id to the authenticated owner. For LINE require the exact cart and version bound to the form session. Reject mismatches before writing.
+      description: Match cart_id to the authenticated owner. Reject mismatches before writing.
       summary: Save delivery address for authorized cart
       security:
       - session: []
@@ -726,40 +642,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-  /line/webhook:
-    description: LINE fixture only when enabled.
-    post:
-      operationId: lineWebhook
-      summary: Verify HMAC over unmodified bytes before JSON parsing and durable inbox commit
-      security:
-      - lineSignature: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-              - destination
-              - events
-              properties:
-                destination:
-                  type: string
-                  minLength: 1
-                events:
-                  type: array
-                  items:
-                    type: object
-      responses:
-        '200':
-          description: Verify HMAC over unmodified bytes before JSON parsing and durable inbox commit
-        default:
-          description: 400 invalid, 401 unauthenticated, 403 forbidden, 409 conflict, 410 expired, 429 limited,
-            5xx unavailable
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
   /orders/{order_id}/stripe-checkout:
     post:
       operationId: openStripeOrderCheckout
@@ -976,14 +858,6 @@ components:
       type: apiKey
       in: header
       name: X-CSRF-Token
-    lineIdToken:
-      type: http
-      scheme: bearer
-      bearerFormat: LINE ID token
-    lineSignature:
-      type: apiKey
-      in: header
-      name: X-Line-Signature
   schemas:
     AssistantSettings:
       type: object

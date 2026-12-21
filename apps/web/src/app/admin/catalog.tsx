@@ -19,7 +19,13 @@ type CatalogData = {
 
 const BASE = "/api/v1/admin";
 
-export function AdminCatalog({ csrf }: { csrf: string }) {
+export function AdminCatalog({
+  csrf,
+  onUnauthorized,
+}: {
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
   const [loaded, setLoaded] = useState<{ data: CatalogData; revision: number } | null>(null);
   const [productId, setProductId] = useState("");
   const [variantId, setVariantId] = useState("");
@@ -33,6 +39,11 @@ export function AdminCatalog({ csrf }: { csrf: string }) {
     async function load() {
       try {
         const response = await fetch(`${BASE}/catalog`, { signal: request.signal });
+        if (response.status === 401) {
+          setLoaded(null);
+          onUnauthorized();
+          return;
+        }
         if (response.ok) setLoaded({ data: await response.json(), revision });
         else setError("โหลดข้อมูลร้านไม่ได้ กรุณาตรวจสอบเซสชันและสิทธิ์");
       } catch {
@@ -41,7 +52,7 @@ export function AdminCatalog({ csrf }: { csrf: string }) {
     }
     void load();
     return () => request.abort();
-  }, [revision]);
+  }, [revision, onUnauthorized]);
 
   async function save(path: string, body: object) {
     setBusy(true);
@@ -53,6 +64,11 @@ export function AdminCatalog({ csrf }: { csrf: string }) {
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(body),
       });
+      if (response.status === 401) {
+        setLoaded(null);
+        onUnauthorized();
+        return;
+      }
       if (response.ok) {
         setMessage("บันทึกแล้ว");
         setRevision((value) => value + 1);

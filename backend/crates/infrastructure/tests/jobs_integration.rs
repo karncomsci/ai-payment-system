@@ -306,57 +306,6 @@ async fn test_fail_job_exhausted(pool: PgPool) -> Result<(), Box<dyn std::error:
     Ok(())
 }
 
-/// Test: LINE inbox deduplication
-#[sqlx::test(migrations = "../../migrations")]
-async fn test_line_inbox_deduplication(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {
-    let destination = "U1234567890abcdef1234567890abcdef";
-    let event_id = "event-12345";
-    let payload = serde_json::json!({
-        "type": "message",
-        "text": "hello"
-    });
-
-    // Insert first event
-    sqlx::query(
-        r#"
-        INSERT INTO line_inbox (destination, webhook_event_id, payload)
-        VALUES ($1, $2, $3)
-        "#,
-    )
-    .bind(destination)
-    .bind(event_id)
-    .bind(&payload)
-    .execute(&pool)
-    .await?;
-
-    // Try to insert duplicate - should fail
-    let result = sqlx::query(
-        r#"
-        INSERT INTO line_inbox (destination, webhook_event_id, payload)
-        VALUES ($1, $2, $3)
-        "#,
-    )
-    .bind(destination)
-    .bind(event_id)
-    .bind(&payload)
-    .execute(&pool)
-    .await;
-
-    assert!(
-        result.is_err(),
-        "Duplicate webhook event should be rejected"
-    );
-
-    // Cleanup
-    sqlx::query("DELETE FROM line_inbox WHERE destination = $1 AND webhook_event_id = $2")
-        .bind(destination)
-        .bind(event_id)
-        .execute(&pool)
-        .await?;
-
-    Ok(())
-}
-
 /// Test: Max attempts limit
 #[sqlx::test(migrations = "../../migrations")]
 async fn test_max_attempts_limit(pool: PgPool) -> Result<(), Box<dyn std::error::Error>> {

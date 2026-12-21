@@ -43,7 +43,7 @@ struct Shopper {
     owner_id: String,
     cart_id: Uuid,
     address_id: Uuid,
-    binding: ChannelBinding<'static>,
+    binding: ChannelBinding,
 }
 
 impl Shopper {
@@ -73,27 +73,19 @@ async fn seed_catalog(pool: &PgPool) {
         .unwrap();
 }
 
-async fn new_shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
+async fn new_shopper(pool: &PgPool, binding: ChannelBinding) -> Shopper {
     let owner = Uuid::new_v4();
-    let (channel, destination, user_id) = match binding {
-        ChannelBinding::Web => ("WEB", None, None),
-        ChannelBinding::Line {
-            destination,
-            user_id,
-        } => ("LINE", Some(destination), Some(user_id)),
+    let channel = match binding {
+        ChannelBinding::Web => "WEB",
     };
 
     let session_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions
-            (owner_id, channel, cookie_hash, line_destination, line_user_id, expires_at)
-         VALUES ($1, $2, CASE WHEN $2 = 'WEB' THEN sha256(uuid_send($1)) END, $3, $4,
-                 now() + interval '1 hour')
+        "INSERT INTO sessions (owner_id, channel, cookie_hash, expires_at)
+         VALUES ($1, $2, sha256(uuid_send($1)), now() + interval '1 hour')
          RETURNING id",
     )
     .bind(owner)
     .bind(channel)
-    .bind(destination)
-    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -169,7 +161,7 @@ async fn web_link_web_qr_and_line_link_complete_end_to_end_with_commit_before_mc
     assert_eq!(matches[0].unit_price_minor, 10_000);
     assert_eq!(matches[0].available, 5);
 
-    sqlx::query("UPDATE inventory SET available = 6, reserved = 0, sold = 0 WHERE variant_id = $1")
+    sqlx::query("UPDATE inventory SET available = 4, reserved = 0, sold = 0 WHERE variant_id = $1")
         .bind(variant_id)
         .execute(&pool)
         .await
@@ -180,16 +172,9 @@ async fn web_link_web_qr_and_line_link_complete_end_to_end_with_commit_before_mc
     let config = CreatePaymentConfig::new(ORIGIN);
     let provider = MockPaymentProvider::new(pool.clone(), ORIGIN).unwrap();
 
-    let journeys: &[(ChannelBinding<'static>, PaymentMethod)] = &[
+    let journeys: &[(ChannelBinding, PaymentMethod)] = &[
         (ChannelBinding::Web, PaymentMethod::Link),
         (ChannelBinding::Web, PaymentMethod::PromptpayQr),
-        (
-            ChannelBinding::Line {
-                destination: "U11111111111111111111111111111111",
-                user_id: "Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            },
-            PaymentMethod::Link,
-        ),
     ];
 
     for (idx, (binding, method)) in journeys.iter().enumerate() {
@@ -221,26 +206,10 @@ async fn web_link_web_qr_and_line_link_complete_end_to_end_with_commit_before_mc
         assert_eq!(quote.amount_minor, 21_500);
         assert_eq!(quote.currency, "THB");
 
-        // LINE must offer ONLY LINK and reject PROMPTPAY_QR confirmation actions.
-        if matches!(binding, ChannelBinding::Line { .. }) {
-            assert_eq!(quote.methods, vec!["LINK".to_owned()]);
-            assert!(matches!(
-                issue_checkout_action(
-                    &pool,
-                    &principal,
-                    quote.quote_id,
-                    quote.version,
-                    PaymentMethod::PromptpayQr,
-                )
-                .await,
-                Err(CheckoutError::InvalidAction)
-            ));
-        } else {
-            assert_eq!(
-                quote.methods,
-                vec!["LINK".to_owned(), "PROMPTPAY_QR".to_owned()]
-            );
-        }
+        assert_eq!(
+            quote.methods,
+            vec!["LINK".to_owned(), "PROMPTPAY_QR".to_owned()]
+        );
 
         let action_ref =
             issue_checkout_action(&pool, &principal, quote.quote_id, quote.version, *method)
@@ -380,8 +349,8 @@ async fn web_link_web_qr_and_line_link_complete_end_to_end_with_commit_before_mc
         assert_eq!(replayed.status, "PAID");
     }
 
-    // All 6 items moved cleanly to sold with 3 orders, 3 provider payments, and 3 settlements.
-    assert_eq!(inventory(&pool, variant_id).await, (0, 0, 6));
+    // All 4 items moved cleanly to sold with 2 orders, 2 provider payments, and 2 settlements.
+    assert_eq!(inventory(&pool, variant_id).await, (0, 0, 4));
     let counts: (i64, i64, i64, i64) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM orders WHERE status = 'PAID'),
                 (SELECT count(*) FROM mock_provider_payments),
@@ -391,11 +360,11 @@ async fn web_link_web_qr_and_line_link_complete_end_to_end_with_commit_before_mc
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(counts, (3, 3, 3, 3));
+    assert_eq!(counts, (2, 2, 2, 2));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn cross_channel_principals_cannot_read_mutate_or_confirm_each_others_resources(
+async fn cross_session_principals_cannot_read_mutate_or_confirm_each_others_resources(
     pool: PgPool,
 ) {
     seed_catalog(&pool).await;
@@ -405,22 +374,8 @@ async fn cross_channel_principals_cannot_read_mutate_or_confirm_each_others_reso
         .unwrap();
 
     let web_buyer = new_shopper(&pool, ChannelBinding::Web).await;
-    let line_buyer = new_shopper(
-        &pool,
-        ChannelBinding::Line {
-            destination: "U11111111111111111111111111111111",
-            user_id: "Ubbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        },
-    )
-    .await;
-    let other_line_buyer = new_shopper(
-        &pool,
-        ChannelBinding::Line {
-            destination: "U11111111111111111111111111111111",
-            user_id: "Ucccccccccccccccccccccccccccccccc",
-        },
-    )
-    .await;
+    let line_buyer = new_shopper(&pool, ChannelBinding::Web).await;
+    let other_line_buyer = new_shopper(&pool, ChannelBinding::Web).await;
 
     let web_p = web_buyer.principal();
     let line_p = line_buyer.principal();
@@ -591,14 +546,14 @@ async fn cross_channel_principals_cannot_read_mutate_or_confirm_each_others_reso
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn web_and_line_contend_on_last_stock_through_full_mcp_and_settlement_pipeline(pool: PgPool) {
+async fn web_buyers_contend_on_last_stock_through_full_mcp_and_settlement_pipeline(pool: PgPool) {
     seed_catalog(&pool).await;
     let variant_id: Uuid = sqlx::query_scalar("SELECT id FROM variants WHERE sku = 'tee-black-m'")
         .fetch_one(&pool)
         .await
         .unwrap();
 
-    // Only 2 units left: WEB and LINE both want 2 units.
+    // Only 2 units left: two Web buyers both want 2 units.
     sqlx::query("UPDATE inventory SET available = 2, reserved = 0, sold = 0 WHERE variant_id = $1")
         .bind(variant_id)
         .execute(&pool)
@@ -606,14 +561,7 @@ async fn web_and_line_contend_on_last_stock_through_full_mcp_and_settlement_pipe
         .unwrap();
 
     let web_buyer = new_shopper(&pool, ChannelBinding::Web).await;
-    let line_buyer = new_shopper(
-        &pool,
-        ChannelBinding::Line {
-            destination: "U11111111111111111111111111111111",
-            user_id: "Udddddddddddddddddddddddddddddddd",
-        },
-    )
-    .await;
+    let line_buyer = new_shopper(&pool, ChannelBinding::Web).await;
 
     let web_p = web_buyer.principal();
     let line_p = line_buyer.principal();
