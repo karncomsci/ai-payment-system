@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use sqlx::{FromRow, PgConnection, PgPool};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::session::{
@@ -34,8 +35,10 @@ const PASSWORD_MAX_LEN: usize = 128;
 const ADMIN_LOGIN_CLIENT_LIMIT: usize = 60;
 const ADMIN_LOGIN_HANDLE_LIMIT: usize = 20;
 const ADMIN_LOGIN_GLOBAL_LIMIT: usize = 300;
+const MAX_CONCURRENT_PASSWORD_HASHES: usize = 4;
 const DUMMY_PASSWORD_SALT: &[u8] = b"loom-admin-login-dummy-salt";
 type HmacSha256 = Hmac<Sha256>;
+static PASSWORD_HASH_SEMAPHORE: Semaphore = Semaphore::const_new(MAX_CONCURRENT_PASSWORD_HASHES);
 
 pub(crate) fn routes(state: AppState) -> Router {
     Router::new()
@@ -282,44 +285,71 @@ async fn login(
         ADMIN_LOGIN_HANDLE_LIMIT,
     )?;
 
-    let (token, token_hash) = generate_cookie_token();
-    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
     let account: Option<LoginAccount> = sqlx::query_as(
         "SELECT id, handle, role, password_hash
-         FROM admin_users WHERE handle = $1 AND enabled FOR SHARE",
+         FROM admin_users WHERE handle = $1 AND enabled",
     )
     .bind(&body.handle)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&state.pool)
     .await
     .map_err(|_| ApiError::internal())?;
-    let Some(account) = account else {
-        drop(tx);
-        // Equalize password-hashing work for unknown handles to avoid username enumeration.
-        let _ = pbkdf2_sha256(
-            body.credential.as_bytes(),
-            DUMMY_PASSWORD_SALT,
-            PASSWORD_ITERATIONS,
-        );
-        return Err(invalid());
+
+    let stored_hash = account.as_ref().and_then(|acc| acc.password_hash.clone());
+    let credential = body.credential;
+    let (password_ok, rehashed) = {
+        let _permit = PASSWORD_HASH_SEMAPHORE
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal())?;
+        tokio::task::spawn_blocking(move || match stored_hash.as_deref() {
+            Some(stored) => {
+                let ok = verify_password(&credential, stored);
+                let rehashed = if ok
+                    && pbkdf2_iterations(stored)
+                        .is_some_and(|iterations| iterations < PASSWORD_ITERATIONS)
+                {
+                    hash_password(&credential).ok()
+                } else {
+                    None
+                };
+                (ok, rehashed)
+            }
+            None => {
+                // Equalize password-hashing work for unknown handles or missing hashes
+                // to avoid username enumeration.
+                let _ = pbkdf2_sha256(
+                    credential.as_bytes(),
+                    DUMMY_PASSWORD_SALT,
+                    PASSWORD_ITERATIONS,
+                );
+                (false, None)
+            }
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
     };
-    let password_ok = match account.password_hash.as_deref() {
-        Some(stored) => verify_password(&body.credential, stored),
-        None => {
-            let _ = pbkdf2_sha256(
-                body.credential.as_bytes(),
-                DUMMY_PASSWORD_SALT,
-                PASSWORD_ITERATIONS,
-            );
-            false
-        }
+
+    let Some(account) = account else {
+        return Err(invalid());
     };
     if !password_ok {
         return Err(invalid());
     }
-    if let Some(stored) = account.password_hash.as_deref()
-        && pbkdf2_iterations(stored).is_some_and(|iterations| iterations < PASSWORD_ITERATIONS)
-        && let Ok(rehashed) = hash_password(&body.credential)
-    {
+
+    let (token, token_hash) = generate_cookie_token();
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let active_account: Option<LoginAccount> = sqlx::query_as(
+        "SELECT id, handle, role, password_hash
+         FROM admin_users WHERE id = $1 AND enabled FOR SHARE",
+    )
+    .bind(account.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let Some(account) = active_account else {
+        return Err(invalid());
+    };
+    if let Some(rehashed) = rehashed {
         sqlx::query("UPDATE admin_users SET password_hash = $1 WHERE id = $2")
             .bind(rehashed)
             .bind(account.id)

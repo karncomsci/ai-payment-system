@@ -56,7 +56,7 @@ struct Shopper {
     owner_id: String,
     cart_id: Uuid,
     address_id: Uuid,
-    binding: ChannelBinding<'static>,
+    binding: ChannelBinding,
 }
 
 impl Shopper {
@@ -79,26 +79,18 @@ impl Shopper {
     }
 }
 
-async fn new_shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
+async fn new_shopper(pool: &PgPool, binding: ChannelBinding) -> Shopper {
     let owner = Uuid::new_v4();
-    let (channel, dest, uid) = match binding {
-        ChannelBinding::Web => ("WEB", None, None),
-        ChannelBinding::Line {
-            destination,
-            user_id,
-        } => ("LINE", Some(destination), Some(user_id)),
+    let channel = match binding {
+        ChannelBinding::Web => "WEB",
     };
     let session_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions
-            (owner_id, channel, cookie_hash, line_destination, line_user_id, expires_at)
-         VALUES ($1, $2, CASE WHEN $2 = 'WEB' THEN sha256(uuid_send($1)) END, $3, $4,
-                 now() + interval '1 hour')
+        "INSERT INTO sessions (owner_id, channel, cookie_hash, expires_at)
+         VALUES ($1, $2, sha256(uuid_send($1)), now() + interval '1 hour')
          RETURNING id",
     )
     .bind(owner)
     .bind(channel)
-    .bind(dest)
-    .bind(uid)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -154,7 +146,7 @@ async fn all_three_paths_survive_duplicate_clicks_worker_restart_and_competing_s
         .fetch_one(&pool)
         .await
         .unwrap();
-    sqlx::query("UPDATE inventory SET available = 6, reserved = 0, sold = 0 WHERE variant_id = $1")
+    sqlx::query("UPDATE inventory SET available = 4, reserved = 0, sold = 0 WHERE variant_id = $1")
         .bind(variant_id)
         .execute(&pool)
         .await
@@ -164,16 +156,9 @@ async fn all_three_paths_survive_duplicate_clicks_worker_restart_and_competing_s
     let gateway = McpPaymentGateway::new(pool.clone(), mcp_server_bin(), db_url, ORIGIN).unwrap();
     let provider = MockPaymentProvider::new(pool.clone(), ORIGIN).unwrap();
 
-    let paths: &[(ChannelBinding<'static>, PaymentMethod)] = &[
+    let paths: &[(ChannelBinding, PaymentMethod)] = &[
         (ChannelBinding::Web, PaymentMethod::Link),
         (ChannelBinding::Web, PaymentMethod::PromptpayQr),
-        (
-            ChannelBinding::Line {
-                destination: "U11111111111111111111111111111111",
-                user_id: "Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            },
-            PaymentMethod::Link,
-        ),
     ];
 
     for (idx, (binding, method)) in paths.iter().enumerate() {
@@ -357,7 +342,7 @@ async fn all_three_paths_survive_duplicate_clicks_worker_restart_and_competing_s
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(totals, (3, 3, 3, 3));
+    assert_eq!(totals, (2, 2, 2, 2));
 
     let inv: (i32, i32, i32) =
         sqlx::query_as("SELECT available, reserved, sold FROM inventory WHERE variant_id = $1")
@@ -365,7 +350,7 @@ async fn all_three_paths_survive_duplicate_clicks_worker_restart_and_competing_s
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(inv, (0, 0, 6));
+    assert_eq!(inv, (0, 0, 4));
 }
 
 #[sqlx::test(migrations = "../../migrations")]
@@ -386,16 +371,9 @@ async fn other_channel_cannot_oversell_during_15_min_unknown_extension_or_review
         .await
         .unwrap();
 
-    // Both WEB and LINE prepare quotes for 2 items before WEB confirms.
+    // Both Web buyers prepare quotes for 2 items before the first confirms.
     let web = new_shopper(&pool, ChannelBinding::Web).await;
-    let line = new_shopper(
-        &pool,
-        ChannelBinding::Line {
-            destination: "U11111111111111111111111111111111",
-            user_id: "Ubbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        },
-    )
-    .await;
+    let line = new_shopper(&pool, ChannelBinding::Web).await;
 
     let web_p = web.principal();
     let line_p = line.principal();

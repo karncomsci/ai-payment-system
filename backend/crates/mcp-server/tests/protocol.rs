@@ -66,7 +66,7 @@ async fn checkout(pool: &PgPool, method: PaymentMethod) -> Checkout {
     .unwrap();
     let address_id = sqlx::query_scalar(
         "INSERT INTO addresses (cart_id, owner_id, recipient, phone, address_line, postal_code, service_area)
-         VALUES ($1, $2, 'Fixture buyer', 'fixture', 'Fixture address', '10110', 'bangkok') RETURNING id",
+         VALUES ($1, $2, 'Fixture buyer', '0812345678', 'Fixture address', '10110', 'bangkok') RETURNING id",
     )
     .bind(cart_id)
     .bind(owner)

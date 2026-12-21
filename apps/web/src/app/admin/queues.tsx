@@ -19,7 +19,12 @@ const reasons: Record<string, string> = {
   PAYMENT_REVIEW: "ตรวจสอบการชำระเงิน",
 };
 
-function useQueue<T>(path: string, field: string, csrf: string) {
+function useQueue<T>(
+  path: string,
+  field: string,
+  csrf: string,
+  onUnauthorized: () => void,
+) {
   const [entries, setEntries] = useState<T[] | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -30,6 +35,11 @@ function useQueue<T>(path: string, field: string, csrf: string) {
     async function load() {
       try {
         const response = await fetch(`${ADMIN_API}${path}`, { signal: controller.signal });
+        if (response.status === 401) {
+          setEntries(null);
+          onUnauthorized();
+          return;
+        }
         if (!response.ok) throw new Error();
         const data: Record<string, T[]> = await response.json();
         setEntries(data[field]);
@@ -39,7 +49,7 @@ function useQueue<T>(path: string, field: string, csrf: string) {
     }
     void load();
     return () => controller.abort();
-  }, [path, field, revision]);
+  }, [path, field, revision, onUnauthorized]);
 
   function reload() {
     setRevision((value) => value + 1);
@@ -48,27 +58,40 @@ function useQueue<T>(path: string, field: string, csrf: string) {
   async function update(action: string, success: string, body?: object) {
     setBusy(true);
     setNotice("");
+    let unauthorized = false;
     try {
       const response = await fetch(`${ADMIN_API}${path}${action}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: body ? JSON.stringify(body) : undefined,
       });
+      if (response.status === 401) {
+        unauthorized = true;
+        setEntries(null);
+        onUnauthorized();
+        return;
+      }
       if (!response.ok) throw new Error();
       setNotice(success);
     } catch {
       setNotice("ดำเนินการไม่ได้ กรุณาตรวจสอบรายการล่าสุด");
     } finally {
       setBusy(false);
-      reload();
+      if (!unauthorized) reload();
     }
   }
 
   return { entries, notice, busy, reload, update };
 }
 
-export function AdminOrders({ csrf }: { csrf: string }) {
-  const queue = useQueue<Order>("/orders", "orders", csrf);
+export function AdminOrders({
+  csrf,
+  onUnauthorized,
+}: {
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
+  const queue = useQueue<Order>("/orders", "orders", csrf, onUnauthorized);
   return (
     <section className="panel admin-content">
       <h2>คำสั่งซื้อและการกระทบยอด</h2>
@@ -95,8 +118,14 @@ export function AdminOrders({ csrf }: { csrf: string }) {
   );
 }
 
-export function AdminHandoff({ csrf }: { csrf: string }) {
-  const queue = useQueue<Ticket>("/handoff", "tickets", csrf);
+export function AdminHandoff({
+  csrf,
+  onUnauthorized,
+}: {
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
+  const queue = useQueue<Ticket>("/handoff", "tickets", csrf, onUnauthorized);
   function close(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault();
     void queue.update(`/${id}/close`, "ส่งคำตอบและปิดงานแล้ว", {

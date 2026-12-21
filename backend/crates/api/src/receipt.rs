@@ -64,6 +64,14 @@ async fn get_receipt_pdf(
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response.headers_mut().insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
     if let Ok(disposition) =
         HeaderValue::from_str(&format!("inline; filename=\"receipt-{order_id}.pdf\""))
     {

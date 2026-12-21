@@ -14,7 +14,7 @@ struct Shopper {
     owner_id: String,
     cart_id: Uuid,
     address_id: Uuid,
-    binding: ChannelBinding<'static>,
+    binding: ChannelBinding,
 }
 
 impl Shopper {
@@ -37,25 +37,18 @@ impl Shopper {
     }
 }
 
-async fn shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
+async fn shopper(pool: &PgPool, binding: ChannelBinding) -> Shopper {
     let owner = Uuid::new_v4();
-    let (channel, destination, user_id) = match binding {
-        ChannelBinding::Web => ("WEB", None, None),
-        ChannelBinding::Line {
-            destination,
-            user_id,
-        } => ("LINE", Some(destination), Some(user_id)),
+    let channel = match binding {
+        ChannelBinding::Web => "WEB",
     };
     let session_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO sessions (owner_id, channel, cookie_hash, line_destination, line_user_id, expires_at)
-         VALUES ($1, $2, CASE WHEN $2 = 'WEB' THEN sha256(uuid_send($1)) END, $3, $4,
-                 now() + interval '1 hour')
+        "INSERT INTO sessions (owner_id, channel, cookie_hash, expires_at)
+         VALUES ($1, $2, sha256(uuid_send($1)), now() + interval '1 hour')
          RETURNING id",
     )
     .bind(owner)
     .bind(channel)
-    .bind(destination)
-    .bind(user_id)
     .fetch_one(pool)
     .await
     .unwrap();
@@ -71,7 +64,7 @@ async fn shopper(pool: &PgPool, binding: ChannelBinding<'static>) -> Shopper {
     .unwrap();
     let address_id = sqlx::query_scalar(
         "INSERT INTO addresses (cart_id, owner_id, recipient, phone, address_line, postal_code, service_area)
-         VALUES ($1, $2, 'Fixture buyer', 'fixture', 'Fixture address', '10110', 'bangkok') RETURNING id",
+         VALUES ($1, $2, 'Fixture buyer', '0812345678', 'Fixture address', '10110', 'bangkok') RETURNING id",
     )
     .bind(cart_id)
     .bind(owner)
@@ -229,48 +222,30 @@ async fn concurrent_clicks_share_one_order_intent_key_and_create_job(pool: PgPoo
 }
 
 #[sqlx::test(migrations = "../../migrations")]
-async fn web_and_line_cannot_both_reserve_the_last_item(pool: PgPool) {
+async fn two_web_buyers_cannot_both_reserve_the_last_item(pool: PgPool) {
     let variant = seed(&pool).await;
     sqlx::query("UPDATE inventory SET available = 1 WHERE variant_id = $1")
         .bind(variant)
         .execute(&pool)
         .await
         .unwrap();
-    let web = shopper(&pool, ChannelBinding::Web).await;
-    let line = shopper(
-        &pool,
-        ChannelBinding::Line {
-            destination: "oa",
-            user_id: "line-buyer",
-        },
-    )
-    .await;
-    let web_quote = quote(&pool, &web, &[(variant, 1)]).await;
-    let line_quote = quote(&pool, &line, &[(variant, 1)]).await;
-    assert!(matches!(
-        issue_checkout_action(
-            &pool,
-            &line.principal(),
-            line_quote.quote_id,
-            line_quote.version,
-            PaymentMethod::PromptpayQr
-        )
-        .await,
-        Err(CheckoutError::InvalidAction)
-    ));
-    let web_click = button(&pool, &web, &web_quote, PaymentMethod::Link).await;
-    let line_click = button(&pool, &line, &line_quote, PaymentMethod::Link).await;
-    let web_principal = web.principal();
-    let line_principal = line.principal();
+    let buyer_a = shopper(&pool, ChannelBinding::Web).await;
+    let buyer_b = shopper(&pool, ChannelBinding::Web).await;
+    let quote_a = quote(&pool, &buyer_a, &[(variant, 1)]).await;
+    let quote_b = quote(&pool, &buyer_b, &[(variant, 1)]).await;
+    let click_a = button(&pool, &buyer_a, &quote_a, PaymentMethod::Link).await;
+    let click_b = button(&pool, &buyer_b, &quote_b, PaymentMethod::PromptpayQr).await;
+    let principal_a = buyer_a.principal();
+    let principal_b = buyer_b.principal();
     let start = tokio::sync::Barrier::new(2);
     let (a, b) = tokio::join!(
         async {
             start.wait().await;
-            confirm_checkout(&pool, &web_principal, web_click, 15).await
+            confirm_checkout(&pool, &principal_a, click_a, 15).await
         },
         async {
             start.wait().await;
-            confirm_checkout(&pool, &line_principal, line_click, 15).await
+            confirm_checkout(&pool, &principal_b, click_b, 15).await
         },
     );
     assert!(matches!(

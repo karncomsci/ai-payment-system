@@ -1,14 +1,14 @@
 use std::{env, error::Error};
 
 use api::{ApiConfig, app, health};
-use infrastructure::config::{Config, LineMode};
+use infrastructure::config::Config;
 use sqlx::postgres::PgPoolOptions;
 use tokio::net::TcpListener;
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     harden_process_dumpable();
-    let guard = Config::from_env()?;
+    let _guard = Config::from_env()?;
     let mut args = env::args().skip(1);
     let command = args.next();
     if command.as_deref() == Some("--check-config") {
@@ -102,29 +102,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             config.csrf_key = Some(api::session::sha256_bytes(secret.as_bytes()));
         }
-        config.line_routes_enabled = env::var("LINE_ROUTES_ENABLED").as_deref() != Ok("false");
         config.mock_quota_exhausted =
             env::var("MOCK_PRIMARY_QUOTA_EXHAUSTED").as_deref() == Ok("true");
         config.codex_agent_enabled = env::var("CODEX_AGENT_ENABLED").as_deref() == Ok("true")
             && env::var("CODEX_AUTOMATION_VERIFIED").as_deref() == Ok("true")
             && api::codex_cli_logged_in();
-        if guard.line_mode() == LineMode::Real {
-            config.line.real_mode = true;
-            if let Ok(secret) = env::var("LINE_CHANNEL_SECRET") {
-                config.line.channel_secret = secret;
-            }
-            if let Ok(dest) = env::var("LINE_DESTINATION") {
-                config.line.destination = dest;
-            }
-            if let Ok(login_id) = env::var("LINE_LOGIN_CHANNEL_ID") {
-                config.line.login_channel_id = login_id;
-            }
-        }
-        if let Ok(liff_id) = env::var("LINE_LIFF_ID")
-            && !liff_id.trim().is_empty()
-        {
-            config.line.liff_id = Some(liff_id.trim().to_owned());
-        }
         if let (Ok(handle), Ok(password)) = (env::var("USER_ADMIN"), env::var("PASS_ADMIN")) {
             let handle = handle.trim();
             let password = password.trim();

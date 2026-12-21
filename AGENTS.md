@@ -29,4 +29,4 @@ Git history is unavailable in this checkout. Use short imperative commit subject
 
 ## Payment Configuration
 
-Default to mock payments and a deterministic mock LLM. Keep credentials server-side and out of Git. Verify Payso capabilities against official documentation, record the evidence in `docs/PAYSO_INTEGRATION.md`, and require owner approval before enabling live payments.
+Default to mock payments and a deterministic mock LLM. Keep credentials server-side and out of Git. Use Stripe Test Mode (`STRIPE_CHECKOUT_TEST_ENABLED` / `STRIPE_ORDER_TEST_ENABLED` with `pk_test_`/`sk_test_` keys) for payment integration testing, and require owner approval before enabling live payments.

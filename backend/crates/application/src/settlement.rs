@@ -554,7 +554,7 @@ fn validate_success_against_order(
     evidence: &PaymentEvidence,
     paid_at: DateTime<Utc>,
 ) -> Option<AnomalyReason> {
-    if evidence.mode == STRIPE_MODE && attempt.status == "CANCELLED" {
+    if attempt.status == "CANCELLED" {
         return Some(AnomalyReason::PaidAfterVerifiedCancellation);
     }
     if evidence.currency != order.currency {

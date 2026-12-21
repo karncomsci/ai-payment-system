@@ -41,8 +41,6 @@ pub enum JobKind {
     ReconcileStripeCheckout,
     #[sqlx(rename = "admin_reconcile_payment")]
     AdminReconcilePayment,
-    #[sqlx(rename = "delivery_message")]
-    DeliveryMessage,
     #[sqlx(rename = "paid_notification")]
     PaidNotification,
 }
@@ -54,7 +52,6 @@ impl JobKind {
             Self::CreateStripeCheckout => "create_stripe_checkout",
             Self::ReconcileStripeCheckout => "reconcile_stripe_checkout",
             Self::AdminReconcilePayment => "admin_reconcile_payment",
-            Self::DeliveryMessage => "delivery_message",
             Self::PaidNotification => "paid_notification",
         }
     }
@@ -95,7 +92,7 @@ pub enum JobError {
 /// # Arguments
 ///
 /// * `pool` - Database connection pool
-/// * `table` - Either "line_inbox" or "outbox_jobs"
+/// * `table` - Must be "outbox_jobs"
 /// * `lease_duration` - How long to hold the lease (e.g., 5 minutes)
 /// * `max_attempts` - Maximum retry attempts (jobs exceeding this are skipped)
 ///
@@ -137,7 +134,7 @@ where
     T: for<'de> Deserialize<'de> + Send + Unpin,
 {
     // Validate table name to prevent SQL injection
-    if table != "line_inbox" && table != "outbox_jobs" {
+    if table != "outbox_jobs" {
         return Err(JobError::Database(sqlx::Error::Protocol(format!(
             "Invalid table name: {table}"
         ))));
@@ -283,7 +280,7 @@ where
 /// # Arguments
 ///
 /// * `pool` - Database connection pool
-/// * `table` - Either "line_inbox" or "outbox_jobs"
+/// * `table` - Must be "outbox_jobs"
 /// * `job_id` - ID of the job to complete
 ///
 /// # Returns
@@ -293,7 +290,7 @@ where
 /// - `Err(...)` on database errors
 pub async fn complete_job(pool: &PgPool, table: &str, job_id: Uuid) -> Result<(), JobError> {
     // Validate table name
-    if table != "line_inbox" && table != "outbox_jobs" {
+    if table != "outbox_jobs" {
         return Err(JobError::Database(sqlx::Error::Protocol(format!(
             "Invalid table name: {table}"
         ))));
@@ -334,7 +331,7 @@ pub async fn complete_job(pool: &PgPool, table: &str, job_id: Uuid) -> Result<()
 /// # Arguments
 ///
 /// * `pool` - Database connection pool
-/// * `table` - Either "line_inbox" or "outbox_jobs"
+/// * `table` - Must be "outbox_jobs"
 /// * `job_id` - ID of the job that failed
 /// * `next_retry` - When to retry (None = no more retries)
 ///
@@ -368,7 +365,7 @@ pub async fn fail_job(
     next_retry: Option<DateTime<Utc>>,
 ) -> Result<(), JobError> {
     // Validate table name
-    if table != "line_inbox" && table != "outbox_jobs" {
+    if table != "outbox_jobs" {
         return Err(JobError::Database(sqlx::Error::Protocol(format!(
             "Invalid table name: {table}"
         ))));
@@ -419,7 +416,7 @@ pub async fn fail_job(
 /// # Arguments
 ///
 /// * `pool` - Database connection pool
-/// * `table` - Either "line_inbox" or "outbox_jobs"
+/// * `table` - Must be "outbox_jobs"
 ///
 /// # Returns
 ///
@@ -439,7 +436,7 @@ pub async fn fail_job(
 /// ```
 pub async fn recover_expired_leases(pool: &PgPool, table: &str) -> Result<u64, JobError> {
     // Validate table name
-    if table != "line_inbox" && table != "outbox_jobs" {
+    if table != "outbox_jobs" {
         return Err(JobError::Database(sqlx::Error::Protocol(format!(
             "Invalid table name: {table}"
         ))));

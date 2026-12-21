@@ -20,7 +20,7 @@ publish = false
 axum = { version = "=0.8.8", default-features = false, features = ["http1", "tokio"] }
 infrastructure = { path = "crates/infrastructure" }
 rmcp = { version = "=1.1.0", default-features = false }
-tokio = { version = "=1.49.0", features = ["macros", "net", "rt"] }
+tokio = { version = "=1.49.0", features = ["macros", "net", "rt", "rt-multi-thread", "sync"] }
 
 # Password hashing (PBKDF2) runs in API tests; optimize test builds so the
 # production iteration count does not make the test suite impractically slow.

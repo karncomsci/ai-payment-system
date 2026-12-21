@@ -5,7 +5,10 @@
 :80 {
     @readiness path /api/health/ready /api/health/live
     route {
-        reverse_proxy @readiness web:3000
+        reverse_proxy @readiness web:3000 {
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Real-IP {remote_host}
+        }
         redir {$MOCK_WEB_ORIGIN}{uri} 308
     }
 }
@@ -23,5 +26,8 @@ https://localhost {
         Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.stripe.com; media-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; frame-src https://*.stripe.com; manifest-src 'self'; upgrade-insecure-requests"
         -Server
     }
-    reverse_proxy web:3000
+    reverse_proxy web:3000 {
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Real-IP {remote_host}
+    }
 }

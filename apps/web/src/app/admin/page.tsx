@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AdminCatalog } from "./catalog";
-import { AdminAssistant } from "./assistant";
+import { AdminAssistant, clearAssistantConnectingStorage } from "./assistant";
 import { AdminHandoff, AdminOrders } from "./queues";
 
 type Session = {
@@ -32,6 +32,20 @@ export default function AdminPage() {
   const [notice, setNotice] = useState("");
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [section, setSection] = useState<"catalog" | "orders" | "handoff" | "assistant" | "audit" | null>(null);
+
+  const clearSession = useCallback((expired: boolean) => {
+    clearAssistantConnectingStorage();
+    setSession(null);
+    setEntries(null);
+    setSection(null);
+    if (expired) {
+      setNotice("เซสชันหมดอายุ กรุณาเข้าสู่ระบบอีกครั้ง");
+    }
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    clearSession(true);
+  }, [clearSession]);
 
 
   useEffect(() => {
@@ -84,10 +98,10 @@ export default function AdminPage() {
         method,
         headers: method === "GET" ? {} : { "X-CSRF-Token": session.csrf_token },
       });
-      if (response.status === 401 || (response.ok && method === "DELETE")) {
-        setSession(null);
-        setEntries(null);
-        setSection(null);
+      if (response.status === 401) {
+        clearSession(true);
+      } else if (response.ok && method === "DELETE") {
+        clearSession(false);
       } else if (response.ok) {
         const result: { entries: AuditEntry[] } = await response.json();
         setEntries(result.entries);
@@ -149,10 +163,18 @@ export default function AdminPage() {
           </>
         )}
       </section>
-      {session && section === "catalog" && <AdminCatalog csrf={session.csrf_token} />}
-      {session && section === "orders" && <AdminOrders csrf={session.csrf_token} />}
-      {session && section === "handoff" && <AdminHandoff csrf={session.csrf_token} />}
-      {session && section === "assistant" && <AdminAssistant csrf={session.csrf_token} />}
+      {session && section === "catalog" && (
+        <AdminCatalog csrf={session.csrf_token} onUnauthorized={handleUnauthorized} />
+      )}
+      {session && section === "orders" && (
+        <AdminOrders csrf={session.csrf_token} onUnauthorized={handleUnauthorized} />
+      )}
+      {session && section === "handoff" && (
+        <AdminHandoff csrf={session.csrf_token} onUnauthorized={handleUnauthorized} />
+      )}
+      {session && section === "assistant" && (
+        <AdminAssistant csrf={session.csrf_token} onUnauthorized={handleUnauthorized} />
+      )}
       {session && section === "audit" && (
         <section className="panel admin-content">
           <h2>ประวัติการทำงาน</h2>

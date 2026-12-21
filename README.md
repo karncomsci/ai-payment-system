@@ -45,6 +45,6 @@ worker รายงาน `operations_attention` เมื่อมีการ�
 
 - ใช้ Vercel Hobby และ Neon Free สำหรับเดโม ตั้ง Root Directory เป็นราก repository ให้ `vercel.json` ส่งหน้าเว็บไปที่ Next.js และเส้นทาง `/api` ไปที่ Rust container โดย worker และ MCP ทำงานใน daemon
 - เชื่อมฐาน Neon แยกกับโปรเจกต์ ตั้ง `WEB_ALLOWED_ORIGIN` และ `MOCK_CHECKOUT_ORIGIN` เป็น HTTPS origin จริงของเว็บ และสร้าง `APP_CSRF_SECRET` แบบสุ่มให้ API ทุก instance ใช้ค่าเดียวกัน
-- ตั้ง `SESSION_COOKIE_SECURE=true`, `SEED_MOCK_CATALOG=true`, `LINE_ROUTES_ENABLED=false`, `PAYMENT_MODE=mock` และ `PAYMENT_LIVE_ENABLED=false` สำหรับเดโม
+- ตั้ง `SESSION_COOKIE_SECURE=true`, `SEED_MOCK_CATALOG=true`, `PAYMENT_MODE=mock` และ `PAYMENT_LIVE_ENABLED=false` สำหรับเดโม
 - Vercel เริ่ม daemon เฉพาะ deployment ในสภาพแวดล้อม Production ส่วนชื่อสภาพแวดล้อมนี้หมายถึงเว็บเดโมบน Vercel การจ่ายเงินอยู่ใน Mock Mode ตรวจ `/api/health/ready` และทั้งสองวิธีจ่ายจำลองหลัง deploy
 - Hobby หยุด daemon เมื่อใช้โควตารายเดือนครบ เว็บเดโมตั้ง worker หนึ่ง instance ขนาด 1 GiB [โควตา Vercel Daemons](https://vercel.com/docs/daemons/limits)

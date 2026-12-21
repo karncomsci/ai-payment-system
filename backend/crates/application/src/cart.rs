@@ -132,7 +132,6 @@ pub(crate) fn cart_scope(principal: &Principal<'_>) -> Option<(Uuid, Uuid, &'sta
     let scope = principal.active_scope(std::time::SystemTime::now())?;
     let channel = match scope.channel {
         Channel::Web => "WEB",
-        Channel::Line => "LINE",
     };
     Some((
         Uuid::parse_str(scope.session_id).ok()?,

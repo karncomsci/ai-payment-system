@@ -32,8 +32,7 @@ use crate::{
     events::{append_event, append_session_event, sse_events},
     session::{
         ApiError, AppState, AuthenticatedWebSession, authenticate_web_mutation,
-        authenticate_web_session, client_rate_key, issue_web_session, json_response,
-        require_csrf_header, verify_origin,
+        authenticate_web_session, client_rate_key, issue_web_session, json_response, verify_origin,
     },
 };
 
@@ -413,55 +412,23 @@ async fn save_address(
     let cart_id = parse_uuid(&req.cart_id, "cart_id")?;
     let address = validate_address_fields(&req)?;
 
-    let owner_id = if let Some((form_session, expected_csrf)) =
-        crate::line_form::authenticate_line_form_session(&state, &headers)?
-    {
-        require_csrf_header(&headers, &expected_csrf)?;
-        if cart_id != form_session.cart_id {
-            return Err(ApiError::forbidden(
-                "cart_id does not match the bound LINE form session",
-            ));
-        }
-        let current_version: Option<i64> = sqlx::query_scalar(
-            "SELECT version FROM carts
-             WHERE id = $1 AND owner_id = $2 AND channel = 'LINE'",
-        )
-        .bind(cart_id)
-        .bind(form_session.owner_id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|_| ApiError::internal())?;
-        match current_version {
-            Some(v) if v == form_session.cart_version => form_session.owner_id,
-            Some(_) => {
-                return Err(ApiError::new(
-                    StatusCode::CONFLICT,
-                    "STALE_CART",
-                    "Cart changed after LINE form grant was issued",
-                    true,
-                ));
-            }
-            None => return Err(ApiError::forbidden("LINE cart not found")),
-        }
-    } else {
-        let session = authenticate_web_mutation(&state, &headers).await?;
-        let owns_cart: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM carts
-                 WHERE id = $1 AND session_id = $2 AND owner_id = $3 AND channel = 'WEB'
-             )",
-        )
-        .bind(cart_id)
-        .bind(session.session_id)
-        .bind(session.owner_id)
-        .fetch_one(&state.pool)
-        .await
-        .map_err(|_| ApiError::internal())?;
-        if !owns_cart {
-            return Err(ApiError::forbidden("Cart does not belong to this session"));
-        }
-        session.owner_id
-    };
+    let session = authenticate_web_mutation(&state, &headers).await?;
+    let owns_cart: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+             SELECT 1 FROM carts
+             WHERE id = $1 AND session_id = $2 AND owner_id = $3 AND channel = 'WEB'
+         )",
+    )
+    .bind(cart_id)
+    .bind(session.session_id)
+    .bind(session.owner_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    if !owns_cart {
+        return Err(ApiError::forbidden("Cart does not belong to this session"));
+    }
+    let owner_id = session.owner_id;
 
     let service_area = if address.postal_code.starts_with("10") {
         "bangkok"
@@ -1119,100 +1086,152 @@ async fn post_chat(
 
     let message_id = match inserted {
         Some(id) => {
-            let cart_id = active_cart_id(&state, &session).await?;
-            let quote_id = sqlx::query_scalar(
-                "SELECT id FROM quotes WHERE cart_id = $1 AND owner_id = $2 AND channel = 'WEB'
-                 ORDER BY version DESC LIMIT 1",
-            )
-            .bind(cart_id)
-            .bind(session.owner_id)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(|_| ApiError::internal())?;
-            let settings = crate::assistant_settings::load(&mut tx).await?;
-            let mut order: Vec<_> = settings.as_ref().map_or_else(
-                || vec![AgentId::Codex, AgentId::Claude, AgentId::Gemini],
-                |settings| settings.agents().collect(),
-            );
-            let codex_bin = crate::codex_bin_path();
-            let codex_model = settings
-                .as_ref()
-                .and_then(|settings| settings.model_for(AgentId::Codex))
-                .unwrap_or("default");
-            let codex = CodexLlm {
-                bin: codex_bin,
-                model: (codex_model != "default").then(|| codex_model.to_owned()),
-            };
-            let verified_codex = state.config.codex_agent_enabled;
-            if verified_codex {
-                order.retain(|id| *id == AgentId::Codex);
-            }
-            let agents: Vec<_> = order.into_iter().enumerate().map(|(index, id)| Agent {
-                id,
-                subscription: SubscriptionState::Ready,
-                provider: if id == AgentId::Codex && verified_codex {
-                    &codex as &dyn LlmProvider
-                } else if index == 0 && state.config.mock_quota_exhausted {
-                    &QuotaFixture as &dyn LlmProvider
-                } else {
-                    &MockLlm
-                },
-            }).collect();
-            let automatic_fallback = settings.map_or(
-                state.config.mock_quota_exhausted, |settings| settings.automatic_fallback,
-            );
-            let reply = state.chat.run_turn(
-                &session.principal()?,
-                Turn { cart_id, quote_id, language, message: text, intent: CustomerIntent::Conversation },
-                Route { agents: &agents, automatic_fallback },
-            ).await.map_err(|_| ApiError::internal())?;
-            let reply_text = if matches!(reply, Reply::Handoff) {
-                crate::handoff::open_ticket(&mut tx, session.session_id, "UNRESOLVED_QUESTION").await?;
-                match language {
-                    Language::Thai => "ส่งคำถามให้พนักงานแล้ว ตรวจคำตอบได้ในเมนูติดต่อพนักงานครับ".to_owned(),
-                    Language::English => "I sent your question to staff. Check Contact staff for their response.".to_owned(),
-                }
-            } else {
-                storefront_reply(&reply, language)
-            };
-            let reply_client_id = format!("assistant:{client_msg_id}");
-            let reply_id: Uuid = sqlx::query_scalar(
-                "INSERT INTO chat_messages (session_id, client_message_id, role, body, created_at)
-                 VALUES ($1, $2, 'ASSISTANT', $3, clock_timestamp()) RETURNING id",
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            id
+        }
+        None => {
+            let existing_id: Uuid = sqlx::query_scalar(
+                "SELECT id FROM chat_messages
+                 WHERE session_id = $1 AND client_message_id = $2 AND role = 'USER'",
             )
             .bind(session.session_id)
-            .bind(&reply_client_id)
-            .bind(&reply_text)
+            .bind(client_msg_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(|_| ApiError::internal())?;
-
-            let correlation = Uuid::new_v4();
-            let reply_ref = reply_id.to_string();
-            // Send a partial snapshot and the full result, both sourced from the same
-            // committed reply. Replaying either event never reruns the agent.
-            if let Some((index, _)) = reply_text.char_indices().nth(24) {
-                append_event(
-                    &mut tx, session.session_id, "message.delta", Some(&reply_ref), correlation,
-                    &json!({"message_id": reply_ref, "text": &reply_text[..index]}),
-                ).await.map_err(|_| ApiError::internal())?;
-            }
-            append_event(
-                &mut tx, session.session_id, "message.completed", Some(&reply_ref), correlation,
-                &json!({"message_id": reply_ref, "text": reply_text, "correlation_id": correlation}),
-            ).await.map_err(|_| ApiError::internal())?;
-
-            id
+            tx.commit().await.map_err(|_| ApiError::internal())?;
+            return Ok(json_response(
+                StatusCode::ACCEPTED,
+                &json!({"message_id": existing_id}),
+                None,
+            ));
         }
-        None => sqlx::query_scalar(
-            "SELECT id FROM chat_messages WHERE session_id = $1 AND client_message_id = $2 AND role = 'USER'",
-        )
-        .bind(session.session_id)
-        .bind(client_msg_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(|_| ApiError::internal())?,
     };
+
+    // Run cart lookup, settings read, and LLM turn outside any DB transaction so slow
+    // turns never hold locks or starve the pool.
+    let cart_id = active_cart_id(&state, &session).await?;
+    let quote_id = sqlx::query_scalar(
+        "SELECT id FROM quotes WHERE cart_id = $1 AND owner_id = $2 AND channel = 'WEB'
+         ORDER BY version DESC LIMIT 1",
+    )
+    .bind(cart_id)
+    .bind(session.owner_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal())?;
+    let settings = {
+        let mut conn = state
+            .pool
+            .acquire()
+            .await
+            .map_err(|_| ApiError::internal())?;
+        crate::assistant_settings::load(&mut conn).await?
+    };
+    let mut order: Vec<_> = settings.as_ref().map_or_else(
+        || vec![AgentId::Codex, AgentId::Claude, AgentId::Gemini],
+        |settings| settings.agents().collect(),
+    );
+    let codex_bin = crate::codex_bin_path();
+    let codex_model = settings
+        .as_ref()
+        .and_then(|settings| settings.model_for(AgentId::Codex))
+        .unwrap_or("default");
+    let codex = CodexLlm {
+        bin: codex_bin,
+        model: (codex_model != "default").then(|| codex_model.to_owned()),
+    };
+    let verified_codex = state.config.codex_agent_enabled;
+    if verified_codex {
+        order.retain(|id| *id == AgentId::Codex);
+    }
+    let agents: Vec<_> = order
+        .into_iter()
+        .enumerate()
+        .map(|(index, id)| Agent {
+            id,
+            subscription: SubscriptionState::Ready,
+            provider: if id == AgentId::Codex && verified_codex {
+                &codex as &dyn LlmProvider
+            } else if index == 0 && state.config.mock_quota_exhausted {
+                &QuotaFixture as &dyn LlmProvider
+            } else {
+                &MockLlm
+            },
+        })
+        .collect();
+    let automatic_fallback = settings.map_or(state.config.mock_quota_exhausted, |settings| {
+        settings.automatic_fallback
+    });
+    let reply = state
+        .chat
+        .run_turn(
+            &session.principal()?,
+            Turn {
+                cart_id,
+                quote_id,
+                language,
+                message: text,
+                intent: CustomerIntent::Conversation,
+            },
+            Route {
+                agents: &agents,
+                automatic_fallback,
+            },
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+
+    let mut tx = state.pool.begin().await.map_err(|_| ApiError::internal())?;
+    let reply_text = if matches!(reply, Reply::Handoff) {
+        crate::handoff::open_ticket(&mut tx, session.session_id, "UNRESOLVED_QUESTION").await?;
+        match language {
+            Language::Thai => "ส่งคำถามให้พนักงานแล้ว ตรวจคำตอบได้ในเมนูติดต่อพนักงานครับ".to_owned(),
+            Language::English => {
+                "I sent your question to staff. Check Contact staff for their response.".to_owned()
+            }
+        }
+    } else {
+        storefront_reply(&reply, language)
+    };
+    let reply_client_id = format!("assistant:{client_msg_id}");
+    let reply_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO chat_messages (session_id, client_message_id, role, body, created_at)
+         VALUES ($1, $2, 'ASSISTANT', $3, clock_timestamp()) RETURNING id",
+    )
+    .bind(session.session_id)
+    .bind(&reply_client_id)
+    .bind(&reply_text)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|_| ApiError::internal())?;
+
+    let correlation = Uuid::new_v4();
+    let reply_ref = reply_id.to_string();
+    // Send a partial snapshot and the full result, both sourced from the same
+    // committed reply. Replaying either event never reruns the agent.
+    if let Some((index, _)) = reply_text.char_indices().nth(24) {
+        append_event(
+            &mut tx,
+            session.session_id,
+            "message.delta",
+            Some(&reply_ref),
+            correlation,
+            &json!({"message_id": reply_ref, "text": &reply_text[..index]}),
+        )
+        .await
+        .map_err(|_| ApiError::internal())?;
+    }
+    append_event(
+        &mut tx,
+        session.session_id,
+        "message.completed",
+        Some(&reply_ref),
+        correlation,
+        &json!({"message_id": reply_ref, "text": reply_text, "correlation_id": correlation}),
+    )
+    .await
+    .map_err(|_| ApiError::internal())?;
     tx.commit().await.map_err(|_| ApiError::internal())?;
     Ok(json_response(
         StatusCode::ACCEPTED,

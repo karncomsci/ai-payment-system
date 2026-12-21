@@ -520,3 +520,190 @@ async fn late_arriving_proof_of_ontime_payment_resolves_review_required_order(po
     assert_eq!(status, "PAID");
     assert_eq!(inventory_state(&pool, order.variant_id).await, (3, 0, 2));
 }
+
+async fn switch_order_to_gen2_pending(pool: &PgPool, order: &PendingOrder) -> (String, String) {
+    sqlx::query("UPDATE payment_attempts SET status = 'CANCELLED', artifact = NULL WHERE id = $1")
+        .bind(order.attempt_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE orders SET generation = 2 WHERE id = $1")
+        .bind(order.order_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let gen2_action_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO confirmation_actions
+            (action_hash, session_id, owner_id, channel, quote_id, quote_version,
+             cart_id, cart_version, method, purpose, generation, order_id, expires_at)
+         SELECT sha256(uuid_send(gen_random_uuid())), a.session_id, a.owner_id, a.channel,
+                a.quote_id, a.quote_version, a.cart_id, a.cart_version,
+                'PROMPTPAY_QR', 'METHOD_CHANGE', 2, $1, CURRENT_TIMESTAMP + interval '10 minutes'
+         FROM payment_intents pi
+         JOIN consents c ON c.id = pi.consent_id
+         JOIN confirmation_actions a ON a.id = c.action_id
+         WHERE pi.order_id = $1 AND pi.generation = 1
+         RETURNING id",
+    )
+    .bind(order.order_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let gen2_consent_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO consents
+            (action_id, order_id, session_id, owner_id, channel, quote_id, quote_version,
+             generation, purpose, method, amount_minor, currency, expires_at)
+         SELECT a.id, a.order_id, a.session_id, a.owner_id, a.channel, a.quote_id, a.quote_version,
+                a.generation, a.purpose, a.method, q.amount_minor, q.currency, a.expires_at
+         FROM confirmation_actions a
+         JOIN quotes q ON q.id = a.quote_id
+         WHERE a.id = $1
+         RETURNING id",
+    )
+    .bind(gen2_action_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let gen2_merchant_ref = format!("{}-g2", order.merchant_ref);
+    let gen2_intent_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO payment_intents (order_id, generation, consent_id, method, mode, merchant_ref)
+         VALUES ($1, 2, $2, 'PROMPTPAY_QR', 'mock', $3) RETURNING id",
+    )
+    .bind(order.order_id)
+    .bind(gen2_consent_id)
+    .bind(&gen2_merchant_ref)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let gen2_provider_ref = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO payment_attempts
+            (intent_id, order_id, provider, mode, status, provider_ref, expiry, verified_at)
+         VALUES ($1, $2, 'mock_provider', 'mock', 'PENDING', $3, $4, statement_timestamp())",
+    )
+    .bind(gen2_intent_id)
+    .bind(order.order_id)
+    .bind(&gen2_provider_ref)
+    .bind(order.deadline)
+    .execute(pool)
+    .await
+    .unwrap();
+    (gen2_merchant_ref, gen2_provider_ref)
+}
+
+#[sqlx::test(migrations = "../../migrations")]
+async fn late_success_for_cancelled_attempt_after_method_change_never_double_deducts_or_corrupts_order(
+    pool: PgPool,
+) {
+    seed(&pool).await;
+
+    // Case 1: Method change cancelled generation 1 and opened generation 2 (still PENDING_PAYMENT).
+    // A late SUCCEEDED notification for the cancelled generation-1 attempt must route to
+    // REVIEW_REQUIRED without consuming stock or creating a settlement.
+    let order1 = create_pending_order(&pool).await;
+    assert_eq!(inventory_state(&pool, order1.variant_id).await, (3, 2, 0));
+    let _ = switch_order_to_gen2_pending(&pool, &order1).await;
+
+    let late_cancelled = success_evidence(
+        &order1,
+        EvidenceSource::Notification,
+        "evt-late-cancelled-pending",
+    );
+    assert_eq!(
+        apply_payment_evidence(&pool, &late_cancelled)
+            .await
+            .unwrap(),
+        SettlementOutcome::ReviewRequired {
+            order_id: order1.order_id,
+            reason: AnomalyReason::PaidAfterVerifiedCancellation,
+        }
+    );
+    let status1: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+        .bind(order1.order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let attempt1_status: String =
+        sqlx::query_scalar("SELECT status FROM payment_attempts WHERE id = $1")
+            .bind(order1.attempt_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let settlements1: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM settlements WHERE order_id = $1")
+            .bind(order1.order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status1, "REVIEW_REQUIRED");
+    assert_eq!(attempt1_status, "CANCELLED");
+    assert_eq!(settlements1, 0);
+    assert_eq!(inventory_state(&pool, order1.variant_id).await, (3, 2, 0));
+
+    // Reset inventory for Case 2.
+    sqlx::query("UPDATE inventory SET available = 5, reserved = 0, sold = 0")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Case 2: Method change cancelled generation 1, generation 2 succeeded and settled the order
+    // as PAID, then a late SUCCEEDED notification arrives for the cancelled generation-1 attempt.
+    // Order must stay PAID, stock must NOT be double-deducted, and only 1 settlement may exist.
+    let order2 = create_pending_order(&pool).await;
+    let (gen2_merchant_ref, gen2_provider_ref) = switch_order_to_gen2_pending(&pool, &order2).await;
+
+    let mut gen2_success =
+        success_evidence(&order2, EvidenceSource::Notification, "evt-gen2-settled");
+    gen2_success.merchant_ref = gen2_merchant_ref;
+    gen2_success.provider_ref = gen2_provider_ref;
+    assert!(matches!(
+        apply_payment_evidence(&pool, &gen2_success).await.unwrap(),
+        SettlementOutcome::Settled { .. }
+    ));
+    assert_eq!(inventory_state(&pool, order2.variant_id).await, (3, 0, 2));
+
+    let late_gen1_after_paid = success_evidence(
+        &order2,
+        EvidenceSource::Notification,
+        "evt-late-cancelled-after-paid",
+    );
+    assert_eq!(
+        apply_payment_evidence(&pool, &late_gen1_after_paid)
+            .await
+            .unwrap(),
+        SettlementOutcome::ReviewRequired {
+            order_id: order2.order_id,
+            reason: AnomalyReason::DuplicateDifferentProviderRef,
+        }
+    );
+
+    let status2: String = sqlx::query_scalar("SELECT status FROM orders WHERE id = $1")
+        .bind(order2.order_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let attempt2_status: String =
+        sqlx::query_scalar("SELECT status FROM payment_attempts WHERE id = $1")
+            .bind(order2.attempt_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let settlements2: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM settlements WHERE order_id = $1")
+            .bind(order2.order_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let audit_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE resource_id = $1 AND action = 'PAYMENT_ANOMALY_REVIEW'",
+    )
+    .bind(order2.order_id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status2, "PAID");
+    assert_eq!(attempt2_status, "CANCELLED");
+    assert_eq!(settlements2, 1);
+    assert_eq!(audit_rows, 1);
+    assert_eq!(inventory_state(&pool, order2.variant_id).await, (3, 0, 2));
+}
