@@ -1,4 +1,16 @@
-﻿# สถานะ ณ 16 ธันวาคม 2026 • Axum Website API & SSE (T026/T028/T029) ผ่านครบทั้ง workspace 70/70
+# สถานะ ณ 16 ธันวาคม 2026 • Axum Website API & SSE (T026/T028/T029) ผ่านครบทั้ง workspace 70/70
+
+## ทดสอบ local, แก้ SQL LF, รวมโค้ดเข้า main และตรวจ Vercel Deployment · 21 ธันวาคม 2026
+
+- แก้ปัญหา `sqlx::migrate!` `VersionMismatch(17)` / `VersionMismatch(14)` ตอน rebuild local Docker stack: ไฟล์ SQL migration (`0014`, `0016`, `0017`, `0018`) บน Windows มี line ending เป็น CRLF ต่างจาก LF ใน Git/Linux ปรับไฟล์เป็น LF, เพิ่ม `.gitattributes` (`*.sql text eol=lf`), และปรับ checksum แถว 14/16 ใน `dev-db` ให้ตรงกับ LF; stack ทั้ง 5 service เปิดขึ้น **Healthy** พร้อม migration `0019_restrict_append_only_grants.sql`
+- ตรวจความปลอดภัย runtime บน local (`https://localhost:3443`): `commerce_app` มีสิทธิ์ `ar` (append-only) บน `audit_logs` และ `settlements`, `GET /api/%2e%2e/health/live` คืน `404`, `GET /api/health/live` คืน `204` พร้อม security headers ครบ (`CSP`, `HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `COOP`, `CORP`)
+- รัน Playwright E2E เต็มชุดในโหมด Mock (`npm run test:e2e`, `PLAYWRIGHT_CHANNEL=msedge`): **38 passed, 0 failed, 12 skipped** (2.6m; 12 skipped คือ Admin / Stripe Test Mode iframe แบบ opt-in)
+- Commit และ push ขึ้น `develop` (`b8ebd6e` — `chore: harden security and remove unused LINE OA and Payso code`), merge `--no-ff` เข้า `main` และ push (`c33a2aa`)
+- ตรวจสอบ Vercel Deployment:
+  - Preview (`develop`): `https://ai-payment-system-mpijyhn2b-karncomscis-projects.vercel.app` — **Ready** (10m)
+  - Production (`main`): `https://ai-payment-system-jlyxbqbmp-karncomscis-projects.vercel.app` (`dpl_D8VAmjXXEggRkuLHbvsexSFXCako`) — **Ready** (11m)
+  - ทดสอบ Production alias `https://ai-payment-system-two.vercel.app`: `GET /api/health/live` → `204 No Content`, `GET /` → `200 OK` พร้อม Security Headers ครบ
+- หมายเหตุสำหรับรอบหน้า: `docs/PROGRESS.md` มีเฉพาะบันทึกปิดรอบนี้ยังไม่ได้ commit/push เพื่อไม่ให้ trigger Vercel build ซ้ำ; สามารถรวมใน commit ถัดไปได้
 
 ## ลบโค้ด ไฟล์ และการตั้งค่า LINE OA และ Payso ที่ไม่ได้ใช้งาน · 20 ธันวาคม 2026
 
